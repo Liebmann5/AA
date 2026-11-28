@@ -89,7 +89,7 @@ from pydantic import ValidationError
 from auto_apply.adapters.primary.gui.choice_widget import ChoiceBox
 from auto_apply.adapters.primary.gui.dashboard import Dashboard as GUIDashboard
 from auto_apply.adapters.primary.gui.research_window import ResearchWindow
-from auto_apply.adapters.primary.gui.scrolling import ScrolledText
+from auto_apply.adapters.primary.gui.scrolling import ScrollableFrame, ScrolledText
 from auto_apply.adapters.primary.gui.search_window import SearchBuilderWindow
 from auto_apply.adapters.primary.gui.settings_editor import SettingsEditor
 from auto_apply.adapters.primary.gui.strings import get_strings, locale_text
@@ -472,8 +472,14 @@ class AutoApplyApp(tk.Tk):
         self._clear_view()
         self.title("AutoApply — Create your profile")
 
-        outer = ttk.Frame(self._main_container, padding=30)
-        outer.pack(fill=tk.BOTH, expand=True)
+        # The form is taller than a 1366x768 screen: it scrolls, and the
+        # status line and the Create button sit in a bar below it, packed
+        # first so a short window never cuts them off (gui/scrolling.py).
+        action_bar = ttk.Frame(self._main_container, padding=(30, 6, 30, 14))
+        action_bar.pack(side=tk.BOTTOM, fill=tk.X)
+        scroller = ScrollableFrame(self._main_container, padding=(30, 30, 30, 10))
+        scroller.pack(fill=tk.BOTH, expand=True)
+        outer = scroller.body
 
         ttk.Label(
             outer, text="Welcome to AutoApply",
@@ -632,8 +638,8 @@ class AutoApplyApp(tk.Tk):
         # ── Status + submit ─────────────────────────────────────────────
         status_var = tk.StringVar()
         ttk.Label(
-            outer, textvariable=status_var, foreground="red", wraplength=780
-        ).pack(anchor=tk.W, pady=(10, 4))
+            action_bar, textvariable=status_var, foreground="red", wraplength=780
+        ).pack(anchor=tk.W, pady=(0, 4))
 
         def submit() -> None:
             values: dict[str, str] = {}
@@ -693,8 +699,8 @@ class AutoApplyApp(tk.Tk):
             self._load_and_start(name)
 
         ttk.Button(
-            outer, text="Create Profile & Continue →", command=submit
-        ).pack(anchor=tk.W, pady=8)
+            action_bar, text="Create Profile & Continue →", command=submit
+        ).pack(anchor=tk.W)
 
     def _load_and_start(self, profile_name: str) -> None:
         """Builds the CapabilitiesRegistry and switches to session config.

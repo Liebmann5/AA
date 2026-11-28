@@ -14,10 +14,12 @@ Layout ruling (one screen, not steps):
     point and outcome on the left, criteria on the right — because steps
     would add navigation state to a 66-line file that had none, for no
     measured benefit. Density is bounded: four entry radios, at most three
-    outcome radios, three provider checkboxes, three criteria fields — two
-    columns of ≤8 rows each, inside a window whose minimum is already
-    800x600 (app.py minsize). This screen therefore cannot hit the Settings
-    dialog's failure mode (12+ rows at 1366x768 losing its Save button).
+    outcome radios, three provider checkboxes, three criteria fields, plus
+    one checkbox per automatable hiring platform. That last list grows with
+    the catalog, and with seven platforms the panel already needs ~700 px —
+    more than the window's 600 px minimum — so the panel scrolls and its
+    status line and Start button live in a bar below the scroll area, which
+    a short window can never cut off (measured on a 1366x768 screen).
     Sections that do not apply to the chosen entry point are hidden, not
     disabled: pasted links do not search engines, so keywords/location/
     providers vanish for URL entries rather than being asked and ignored.
@@ -43,7 +45,7 @@ Autonomy (stage E1):
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import messagebox, ttk
-from auto_apply.adapters.primary.gui.scrolling import ScrolledText
+from auto_apply.adapters.primary.gui.scrolling import ScrollableFrame, ScrolledText
 
 from auto_apply.application.services.autonomy import (
     apply_autonomy,
@@ -172,8 +174,14 @@ class SessionConfigWizard(ttk.Frame):
     # ── layout ────────────────────────────────────────────────────────────────
 
     def _build_layout(self) -> None:
-        outer = ttk.Frame(self, padding=15)
-        outer.pack(fill=tk.BOTH, expand=True)
+        # The status line and the Start button sit in a bar packed FIRST at
+        # the bottom, so a short window shrinks the choices (which scroll),
+        # never the way to start (gui/scrolling.py).
+        action_bar = ttk.Frame(self, padding=(15, 4, 15, 12))
+        action_bar.pack(side=tk.BOTTOM, fill=tk.X)
+        scroller = ScrollableFrame(self, padding=15)
+        scroller.pack(fill=tk.BOTH, expand=True)
+        outer = scroller.body
 
         ttk.Label(
             outer, text="Session Setup", font=("Segoe UI", 14, "bold")
@@ -299,9 +307,9 @@ class SessionConfigWizard(ttk.Frame):
         self._links_text.pack(fill=tk.BOTH, expand=True)
 
         ttk.Label(
-            outer, textvariable=self._status_var, foreground="#B8860B"
-        ).pack(anchor=tk.W, pady=(10, 2))
-        buttons = ttk.Frame(outer)
+            action_bar, textvariable=self._status_var, foreground="#B8860B"
+        ).pack(anchor=tk.W, pady=(0, 2))
+        buttons = ttk.Frame(action_bar)
         buttons.pack(anchor=tk.W)
         if self._preview_factory is not None:
             ttk.Button(
