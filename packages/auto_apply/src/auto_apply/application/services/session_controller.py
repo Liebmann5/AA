@@ -302,6 +302,7 @@ _OUTCOME_KIND_MAP: dict[str, ActivityKind] = {
     "UNKNOWN": ActivityKind.FAILED,
     "FAILED_NO_SUBMIT_BUTTON": ActivityKind.FAILED,
     "FAILED_NOTHING_FILLED": ActivityKind.FAILED,
+    "PAGE_UNIDENTIFIED": ActivityKind.FAILED,
     "FAILED_NAVIGATION": ActivityKind.FAILED,
     "FAILED_REQUIRED_FIELD": ActivityKind.FAILED,
     "FAILED_FILE_UPLOAD": ActivityKind.FAILED,
@@ -467,6 +468,8 @@ def _application_outcome_text(kind: ActivityKind, payload: dict) -> str:
             f"Outcome unknown for {who} — AA cannot tell whether the site "
             "received it and will not retry automatically"
         )
+    if outcome == "PAGE_UNIDENTIFIED":
+        return f"AA can't identify this page: {who}"
     return f"Application failed: {who} ({outcome})"
 
 

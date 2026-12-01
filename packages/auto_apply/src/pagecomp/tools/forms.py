@@ -83,6 +83,9 @@ class Control:
     autocomplete: str
     has_value: bool
     options: tuple[str, ...]
+    #: The items a list beside this text box shows as its answer
+    #: (chosen_items_of); empty for every other control.
+    chosen: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -137,6 +140,70 @@ class Forms:
                 and c.type not in ("hidden",) and not c.disabled]
 
 
+def is_field_button(doc: Doc, i: int) -> bool:
+    """A ``<button>`` that opens a listbox and carries a form value.
+
+    ARIA 1.2 names a button with ``aria-haspopup="listbox"`` the collapsed
+    form of a select-only combobox; a ``name`` or ``value`` attribute makes it
+    part of the form's data (HTML: a button's name/value pair is submitted).
+    Together they make the button a dropdown *field* (Workday's State or
+    Phone Device Type, 2026-11-30). A listbox button with neither is a page
+    control — a language or settings menu — and stays a button.
+    """
+    return (doc.tag_name(i) == "button"
+            and (doc.attr(i, "aria-haspopup") or "").strip().lower() == "listbox"
+            and (doc.has_attr(i, "name") or doc.has_attr(i, "value")))
+
+
+def mirrors_field_button(doc: Doc, i: int) -> bool:
+    """A nameless text input holding a field button's value for the page.
+
+    Widgets that draw a dropdown as a button often keep its value in a text
+    input right after it, visually hidden: no id, no name, no accessible
+    name of its own, the same value as the button. It is the button's
+    storage, not a question; typing into it changes nothing the person sees
+    (AA did, 2026-11-30, and believed State was answered while the page
+    still showed "Select One").
+    """
+    if doc.tag_name(i) != "input":
+        return False
+    if (doc.attr(i, "type") or "text").strip().lower() not in ("text", ""):
+        return False
+    if any(doc.has_attr(i, a) for a in ("id", "name", "aria-label", "aria-labelledby",
+                                         "placeholder")):
+        return False
+    parent = doc.parent[i]
+    if parent < 0:
+        return False
+    siblings = doc.element_children(parent)
+    at = siblings.index(i)
+    if at == 0 or not is_field_button(doc, siblings[at - 1]):
+        return False
+    return (doc.attr(i, "value") or "") == (doc.attr(siblings[at - 1], "value") or "")
+
+
+def chosen_items_of(doc: Doc, listbox: int, entry: int) -> tuple[str, ...] | None:
+    """The items a static listbox shows as ``entry``'s chosen answers, or None.
+
+    A multi-select drawn as a search box plus a list of the chosen items
+    ("chips") keeps the answer in the list, not in the box. The list is the
+    box's answer when the box's own description (``aria-describedby``, what a
+    screen reader announces for it) names every item in the list — the
+    accessibility link between them, in any language. Without that link the
+    list stays a question of its own.
+    """
+    items = tuple(t for t in (doc.text_content(o, 160)[0].strip()
+                              for o in doc.subtree(listbox)
+                              if doc.kind[o] == ELEMENT
+                              and (doc.attr(o, "role") or "").lower() == "option") if t)
+    if not items:
+        return None
+    described = doc.idref_text(entry, "aria-describedby", 2000).casefold()
+    if not described or not all(item.casefold() in described for item in items):
+        return None
+    return items
+
+
 def control_type(doc: Doc, i: int) -> str | None:
     tag = doc.tag_name(i)
     if tag == "input":
@@ -147,6 +214,8 @@ def control_type(doc: Doc, i: int) -> str | None:
     role = (doc.attr(i, "role") or "").strip().lower()
     if role in WIDGET_ROLES:
         return f"role:{role}"
+    if is_field_button(doc, i):
+        return "role:combobox"
     ce = doc.attr(i, "contenteditable")
     if ce is not None and ce.lower() in ("", "true", "plaintext-only"):
         return "contenteditable"
@@ -268,6 +337,8 @@ def read_forms(doc: Doc, vis: Any, p: Mapping[str, Any], tick: Any) -> Forms:
         if doc.kind[i] != ELEMENT:
             continue
         t = control_type(doc, i)
+        if t is not None and mirrors_field_button(doc, i):
+            t = None
         if t in _SKIN_OF and _wraps_native(doc, i, _SKIN_OF[t]):
             # A role="radio"/"checkbox"/"switch" box around a native input of
             # the same kind is that input's drawing, not a second control:
@@ -292,6 +363,32 @@ def read_forms(doc: Doc, vis: Any, p: Mapping[str, Any], tick: Any) -> Forms:
             is_inter[i] = 1
             if is_button(doc, i):
                 button_nodes.append(i)
+    # A list of chosen items that a text box's description announces is the
+    # box's answer, not a question of its own (chosen_items_of).
+    chosen_for: dict[int, tuple[str, ...]] = {}
+    lists = [node for node, t, _ in raw if t == "role:listbox"]
+    if lists:
+        entry_nodes = [node for node, t, _ in raw if t in FREE_TEXT_TYPES]
+        # Hidden inputs are data, not controls a person sees (the browser
+        # side, AA_CONTROLS, counts the same way).
+        raw_nodes = [node for node, t, _ in raw if t != "hidden"]
+        dropped: set[int] = set()
+        for lb in lists:
+            for entry in entry_nodes:
+                if entry >= lb or entry in chosen_for:
+                    continue
+                box = _lca(doc, [entry, lb])
+                if sum(1 for x in raw_nodes if box <= x < doc.end[box]) != 2:
+                    continue
+                items = chosen_items_of(doc, lb, entry)
+                if items is not None:
+                    chosen_for[entry] = items
+                    dropped.add(lb)
+                    is_ctrl[lb] = 0
+                    is_inter[lb] = 0
+                    break
+        if dropped:
+            raw = [r for r in raw if r[0] not in dropped]
     # Formless segmentation over controls in no <form>.
     cp = array("i", [0]) * (n + 1)
     ip = array("i", [0]) * (n + 1)
@@ -349,8 +446,10 @@ def read_forms(doc: Doc, vis: Any, p: Mapping[str, Any], tick: Any) -> Forms:
             disabled=doc.has_attr(node, "disabled") or (doc.attr(node, "aria-disabled") or "") == "true",
             readonly=doc.has_attr(node, "readonly"),
             autocomplete=(doc.attr(node, "autocomplete") or "").strip().lower(),
-            has_value=bool(val and val.strip() and t not in ("radio", "checkbox")) or checked,
+            has_value=bool(val and val.strip() and t not in ("radio", "checkbox")) or checked
+            or node in chosen_for,
             options=options,
+            chosen=chosen_for.get(node, ()),
         ))
     infos: list[FormInfo] = []
     by_form: dict[int, list[int]] = {}

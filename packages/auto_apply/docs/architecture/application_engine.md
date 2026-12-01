@@ -492,6 +492,18 @@ nothing. A route that loops or exceeds the hop bound
 the reason — never a hang. A page with no route at all is attempted as‑is,
 preserving the previous behaviour for direct form URLs.
 
+**A page the engine cannot read.** When the step engine finds no form (and
+did not just click a control that moved the form on, which is a possible
+submission), the workflow asks the page verdict (`assess_page`) what the page
+is now, not what it was at entry: a presented challenge pauses in place, a
+sign‑in wall offers the in‑place sign‑in, a closed, finished or wrong page
+(job description, results list, home page) names itself in the reason, and a
+page the verdict cannot identify is handed to the person ("AA can't identify
+this page": bring the form up and continue, or skip) and recorded
+`PAGE_UNIDENTIFIED`. Two unidentified pages in a row on one site skip that
+site for the rest of the session (`applications.unidentified_pages_per_site`,
+default 2), recorded `POLICY_BLOCKED` with no permanent record.
+
 **Evidence.** Every attempt records `posting_host`, `apply_target_host`,
 `landed_host`, `apply_route_hops`, and `ats_platform` matched on the
 **landed** URL — the hiring‑friction record of how many hops, through whom,

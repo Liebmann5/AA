@@ -75,7 +75,7 @@ import traceback
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import urlparse, urlsplit
 
 from auto_apply.application.services.company_batch_scheduler import (
@@ -436,6 +436,10 @@ class ApplicationsWorkflow:
         self._failed_required_fields: list[str] = []
         self._gpt4all_invoked: bool = False
         self._session_id: str | None = None
+        #: Sites whose pages AA could not identify, in a row, this session
+        #: (host -> count); at ``applications.unidentified_pages_per_site``
+        #: the site is skipped for the rest of the session.
+        self._unidentified_streak: dict[str, int] = {}
 
         # ── Company‑batch scheduler (owned here, called by orchestrator) ──
         batch_threshold = self._cfg("applications.batch_threshold", 3)
@@ -3461,6 +3465,9 @@ class ApplicationsWorkflow:
             })
             self._record_application_outcome(evidence)
             return evidence
+        skipped = self._skip_unidentified_site(job, evidence, _host_of(job.url))
+        if skipped is not None:
+            return skipped
         evidence = self._navigate_to_application(job, evidence)
         if (
             evidence.outcome == "ACCOUNT_REQUIRED"
@@ -3733,6 +3740,150 @@ class ApplicationsWorkflow:
         logger.info("ApplicationsWorkflow: the person signed in; continuing | job=%s", job.title)
         return True
 
+    #: Why there is no form, by what the page verdict says the page is.
+    _NO_FORM_BECAUSE: ClassVar[dict[PageType, str]] = {
+        PageType.CLOSED: "the posting is closed",
+        PageType.ERROR_404: "the page was not found",
+        PageType.ALREADY_APPLIED: "the site says you have already applied",
+        PageType.SUCCESS_PAGE: "the page is a confirmation, not a form",
+        PageType.JOB_DESCRIPTION: "the page is the job description, not the form",
+        PageType.SERP: "the page is a list of jobs, not the form",
+        PageType.HOME_PAGE: "the page is the site's home page, not the form",
+    }
+
+    def _reidentify_page(
+        self,
+        job: Job,
+        evidence: ApplicationEvidence,
+        result: FormRunResult,
+        rerun: Callable[[], FormRunResult],
+    ) -> tuple[FormRunResult, ApplicationEvidence | None]:
+        """What is this page, now that the engine found no form on it?
+
+        The engine's NO_FORM is a surprise, and a surprise sends AA back to
+        the ONE page verdict (``assess_page``) on the page as it is now —
+        not as it was when the attempt began. A challenge, a sign-in wall
+        and a closed or finished posting go to their own paths; a page the
+        verdict cannot identify is handed to the person ("AA can't identify
+        this page"), never retried blind. Returns the run result to go on
+        with (a fresh run when the person or a solve cleared the page) and,
+        when the page ends the attempt, the evidence to record.
+        """
+        try:
+            url, title, html = self._page_snapshot(fallback_url=job.url)
+            page = assess_page(url=url, title=title, html=html)
+        except Exception as exc:
+            logger.debug("ApplicationsWorkflow: re-identify failed: %s", type(exc).__name__)
+            return result, None
+        host = _host_of(url)
+        logger.info(
+            "ApplicationsWorkflow: no form where one was expected; the page reads as "
+            "%s | host=%s signals=%s",
+            page.kind.name, host, ",".join(page.signals),
+        )
+        if page.challenge == "gated":
+            self._captcha_encountered = True
+            self._challenge_signals = list(page.signals)
+            if self._pause_for_challenge(job, url, page):
+                return rerun(), None
+            return result, evidence.model_copy(update={
+                "outcome": "CAPTCHA_BLOCKED",
+                "confidence": 0.90,
+                "captcha_encountered": True,
+                "challenge_signals": list(page.signals),
+                "error_message": self._challenge_note or None,
+                **self._run_statistics(),
+            })
+        if page.kind is PageType.LOGIN_REQUIRED:
+            if self._sign_in_in_place(job):
+                return rerun(), None
+            return result, evidence.model_copy(update={
+                "outcome": "ACCOUNT_REQUIRED",
+                "confidence": 0.90,
+                "login_wall_encountered": True,
+                "error_message": ("an account is required before this site will show "
+                                  "an application form"),
+                **self._run_statistics(),
+            })
+        if page.kind is PageType.UNKNOWN:
+            return self._unidentified_page(job, evidence, result, rerun, host)
+        because = self._NO_FORM_BECAUSE.get(page.kind)
+        if because:
+            result = dataclasses.replace(result, reason=because)
+        return result, None
+
+    def _unidentified_page(
+        self,
+        job: Job,
+        evidence: ApplicationEvidence,
+        result: FormRunResult,
+        rerun: Callable[[], FormRunResult],
+        host: str,
+    ) -> tuple[FormRunResult, ApplicationEvidence | None]:
+        """A page neither the engine nor the page verdict can identify.
+
+        With assistance allowed the browser stays on the page and the person
+        decides: bring the application form up and choose "continue" (AA
+        reads the page once more), or "skip". Without it, or when the page is
+        still unreadable, the attempt ends as PAGE_UNIDENTIFIED and counts
+        toward skipping the site (``_skip_unidentified_site``).
+        """
+        if self._assist_allowed(job):
+            choice = self._ask_gate(
+                get_text("apply_prompts.page_unidentified", title=job.title,
+                         company=job.company, host=host or "this site"),
+                ["continue", "skip"],
+                "PAGE_UNIDENTIFIED",
+            )
+            if choice == "continue":
+                self._wait_for_dom_stable()
+                again = rerun()
+                if again.status != NO_FORM or (again.steps and again.steps[-1].advanced_by):
+                    return again, None
+        self._unidentified_streak[host] = self._unidentified_streak.get(host, 0) + 1
+        logger.warning(
+            "ApplicationsWorkflow: AA can't identify this page | host=%s in_a_row=%d",
+            host, self._unidentified_streak[host],
+        )
+        return result, evidence.model_copy(update={
+            "outcome": "PAGE_UNIDENTIFIED",
+            "submit_clicked": False,
+            "confidence": 0.9,
+            "landed_host": host or evidence.landed_host,
+            "error_message": ("AA can't identify this page: it is not a form AA can "
+                              "read, and not a page AA knows"),
+            **self._run_statistics(),
+        })
+
+    def _skip_unidentified_site(
+        self, job: Job, evidence: ApplicationEvidence, host: str
+    ) -> ApplicationEvidence | None:
+        """The per-site circuit breaker: after ``unidentified_pages_per_site``
+        unidentified pages in a row on one site (default 2), AA skips the
+        site for the rest of the session instead of opening more of its
+        pages. Nothing is recorded as tried: the outcome is POLICY_BLOCKED
+        (no permanent record, retriable next session)."""
+        try:
+            limit = int(self._cfg("applications.unidentified_pages_per_site", 2))
+        except (TypeError, ValueError):
+            limit = 2
+        if not host or limit <= 0 or self._unidentified_streak.get(host, 0) < limit:
+            return None
+        logger.info("ApplicationsWorkflow: skipping a site this session | host=%s "
+                    "unidentified_in_a_row=%d", host, self._unidentified_streak[host])
+        evidence = evidence.model_copy(update={
+            "outcome": "POLICY_BLOCKED",
+            "submit_clicked": False,
+            "confidence": 1.0,
+            "error_message": (
+                f"AA skipped {host} for the rest of this session: it could not identify "
+                f"the last {self._unidentified_streak[host]} pages there"
+            )[:200],
+            **self._run_statistics(),
+        })
+        self._record_application_outcome(evidence)
+        return evidence
+
     def _frame_to_open(self, result: FormRunResult, visited: set[str]) -> str | None:
         """The frame most likely to hold the application, when the top page
         has none. Frames are opened as pages (one recorded hop), never
@@ -3769,6 +3920,11 @@ class ApplicationsWorkflow:
         """Fill the form with the step engine, then submit through the gate."""
         engine = self._form_engine
         assert engine is not None
+        skipped = self._skip_unidentified_site(
+            job, evidence, _host_of(self._current_url(default=job.url)))
+        if skipped is not None:
+            self._close_application_tab()
+            return skipped
         ctx = FormRunContext(
             answers=AnswerContext(
                 job_title=job.title or "",
@@ -3786,6 +3942,7 @@ class ApplicationsWorkflow:
             entry_requires_identity=bool(getattr(self, "_route_unconfirmed", False)),
         )
         result: FormRunResult | None = None
+        ended: ApplicationEvidence | None = None
         try:
             self._reveal_form_content()
             result = engine.run(ctx)
@@ -3805,6 +3962,11 @@ class ApplicationsWorkflow:
                 ctx.answers = dataclasses.replace(ctx.answers, host=_host_of(frame_url))
                 self._reveal_form_content()
                 result = engine.run(ctx)
+            if result.status == NO_FORM and not (result.steps and result.steps[-1].advanced_by):
+                # The engine expected a form and found none: ask the page
+                # verdict what this page is now, before calling it a failure.
+                result, ended = self._reidentify_page(job, evidence, result,
+                                                      lambda: engine.run(ctx))
         except Exception as exc:
             # Type and code location only: an exception's message can carry
             # the value being typed, and answers never reach the log.
@@ -3826,6 +3988,12 @@ class ApplicationsWorkflow:
             except Exception:
                 pass
 
+        if ended is not None:
+            self._record_application_outcome(ended)
+            self._close_application_tab()
+            return ended
+        if result.status != NO_FORM:
+            self._unidentified_streak.pop(_host_of(self._current_url(default=job.url)), None)
         evidence = self._evidence_from_run(evidence, result)
         # Values AA kept (a site's résumé parse, a browser extension, the
         # person) are answers too: a form an extension filled is not empty.

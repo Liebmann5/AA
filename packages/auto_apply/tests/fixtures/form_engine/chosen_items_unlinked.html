@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply — Fabrikam</title></head>
+<body>
+<!--
+  Lists of items beside a search box that are NOT the box's answer: the
+  box's description does not name every item ("langs"), or a third control
+  shares their container ("tools"). The box reads empty in both; only the
+  linked shape in listbox_buttons.html reads the list as the box's value.
+-->
+<form id="f" method="post" action="/apply">
+  <div><label for="langs">Languages</label>
+    <div><input id="langs" aria-describedby="langs_desc" value="">
+      <div id="langs_desc" hidden>1 item selected, French</div>
+      <ul role="listbox" aria-label="items selected">
+        <li role="option">French</li><li role="option">German</li>
+      </ul></div></div>
+  <div><label for="tools">Tools</label>
+    <div><input id="tools" aria-describedby="tools_desc" value="">
+      <div id="tools_desc" hidden>1 item selected, Excel</div>
+      <ul role="listbox" aria-label="items selected"><li role="option">Excel</li></ul>
+      <input id="tools_other" aria-label="Other tool" value=""></div></div>
+  <p><button type="submit">Submit</button></p>
+</form>
+</body>
+</html>

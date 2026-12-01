@@ -315,6 +315,9 @@ applications:
   # Bounds: questions handled per step; hops to reach the form (frames count).
   max_questions_per_step: 80
   max_apply_hops: 3
+  # Pages AA cannot identify, in a row on one site, before it skips that
+  # site for the rest of the session (0 never skips).
+  unidentified_pages_per_site: 2
 
   # ── Human-like interaction timing (BehaviorParameters / TimingProfile) ──
   # These feed BehaviorParameters.from_config() → TimingProfile.

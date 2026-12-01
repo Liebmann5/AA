@@ -169,6 +169,7 @@ class ApplicationEvidence(BaseModel):
         "UNKNOWN",                  # Cannot tell whether a dispatch reached the site
         "FAILED_NO_SUBMIT_BUTTON",  # No submit button found
         "FAILED_NOTHING_FILLED",    # Reached a page but filled no field: nothing to submit
+        "PAGE_UNIDENTIFIED",        # A page neither the form engine nor the page verdict knows
         "FAILED_NAVIGATION",        # Could not navigate to the form
         "FAILED_REQUIRED_FIELD",    # Blocked by unknown required field
         "FAILED_FILE_UPLOAD",       # Required file upload failed
@@ -267,6 +268,7 @@ OUTCOME_VOCABULARY: dict[str, OutcomeRule] = {
     "ASSESSMENT_REQUIRED": OutcomeRule("BLOCKED", True, False, True),
     "FAILED_NO_SUBMIT_BUTTON": OutcomeRule("FAILED", True, False, True),
     "FAILED_NOTHING_FILLED": OutcomeRule("FAILED", True, False, True),
+    "PAGE_UNIDENTIFIED": OutcomeRule("FAILED", True, False, True),
     "FAILED_NAVIGATION": OutcomeRule("FAILED", True, False, True),
     "FAILED_REQUIRED_FIELD": OutcomeRule("FAILED", True, False, True),
     "FAILED_FILE_UPLOAD": OutcomeRule("FAILED", True, False, True),

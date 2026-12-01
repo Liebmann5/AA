@@ -153,6 +153,35 @@ from its first tag onward.
 
 ### Fixed
 
+- **Dropdowns drawn as buttons are read as dropdowns.** A `<button
+  aria-haspopup="listbox">` that carries a form name or value (ARIA 1.2's
+  collapsed select-only combobox) is one dropdown question; the nameless,
+  visually hidden text input that mirrors its value is not a question; a
+  choice counts only when the button shows it ("Select One" is not an
+  answer). A listbox button with neither a name nor a value stays a button (a
+  language or settings menu). On the 2026-11-30 form AA had typed into the
+  mirrors and believed State and Country were answered.
+- **A list of chosen items is the answer of the search box beside it.** A
+  multi-select drawn as a search box plus a list of chosen items is one
+  question when the box's description (`aria-describedby`) names every item
+  in the list and the two are alone in their container; the items are its
+  value, so an answer the person already gave is kept and never asked again.
+  Without that link the list stays a question of its own.
+- **A page the form engine cannot read is identified before it is called a
+  failure.** When the engine finds no form, AA asks the page verdict what
+  the page is now: a challenge pauses in place, a sign-in wall offers the
+  in-place sign-in, a closed or finished posting says so, and a page neither
+  can identify is handed to the person ("AA can't identify this page":
+  bring the form up and continue, or skip), recorded as the new outcome
+  `PAGE_UNIDENTIFIED` (retriable, never blocks a later attempt). Two such
+  pages in a row on one site skip that site for the rest of the session
+  (`applications.unidentified_pages_per_site`, default 2; 0 never skips).
+- **The search log no longer reports a block it never saw.** A route whose
+  page the search could not use (a blocked page, or results for another
+  search when the engine dropped a `site:` filter) was logged as "resulted in
+  a blocked or invalid page"; the line now says the page could not be used,
+  and the reason is the line logged just above it.
+
 - **A data folder inside OneDrive is now recognised on Windows.** The check
   copied the environment into a dict, and on Windows that copy names the
   variable `ONEDRIVE`, not `OneDrive`, so it never matched; it also reads

@@ -223,6 +223,7 @@ _RUNTIME_DEFAULTS_FALLBACK: dict[str, Any] = {
         "reading_pause_max_s": 2.0,
         "max_questions_per_step": 80,
         "max_apply_hops": 3,
+        "unidentified_pages_per_site": 2,
         "inter_action_delay_ms": 400,
         "macro_pause_min_seconds": 0.4,
         "macro_pause_max_seconds": 1.2,

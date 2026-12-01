@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Apply — Fabrikam</title>
+<style>
+  body { font-family: sans-serif; max-width: 40rem; margin: 2rem auto; }
+  .field { margin-top: 1rem; }
+  .pick { min-width: 14rem; text-align: left; }
+  /* The value mirror: in the page, out of sight (a common visually-hidden
+     recipe), as the widgets that draw a dropdown as a button keep it. */
+  .mirror { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+  .popup { position: absolute; background: #fff; border: 1px solid #888; list-style: none;
+           margin: 0; padding: 0; z-index: 10; }
+  .popup [role=option] { padding: .2rem .5rem; cursor: pointer; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  ul.chips { list-style: none; padding: 0; margin: .3rem 0; }
+</style>
+</head>
+<body>
+<!--
+  Two dropdown shapes AA misread on a live form (2026-11-30):
+
+  * A dropdown drawn as a <button aria-haspopup="listbox"> with a name and a
+    value (ARIA 1.2's collapsed select-only combobox), its value mirrored in
+    a nameless, visually hidden text input right after it. Its list is
+    rendered at the end of <body> when it opens, with no aria-controls.
+    The button is the question; the mirror is not one.
+  * A multi-select drawn as a search box plus a list of the chosen items.
+    The box's description (aria-describedby) names every chosen item, so
+    the list is the box's answer, not a question of its own.
+-->
+<form id="f" method="post" action="/apply">
+  <div><abbr title="required">*</abbr> Indicates a required field</div>
+  <div class="field">
+    <label for="source--source"><span>How Did You Hear About Us?<abbr aria-hidden="true">*</abbr></span></label>
+    <div><div><div>
+      <div>
+        <input placeholder="Search" aria-describedby="heard_desc" aria-required="true"
+               autocomplete="off" id="source--source" value="">
+        <div></div>
+        <div id="heard_desc" aria-hidden="true" class="sr">1 item selected, Company Career Website</div>
+      </div>
+      <div tabindex="-1">
+        <ul class="chips" role="listbox" aria-label="items selected">
+          <li role="presentation"><div role="option" aria-label="Company Career Website, press delete to clear value."><p>Company Career Website</p></div></li>
+        </ul>
+      </div>
+    </div></div></div>
+  </div>
+
+  <div class="field">
+    <label for="country--country">Country<abbr aria-hidden="true">*</abbr></label>
+    <div><button class="pick" aria-haspopup="listbox" type="button" value="c-us"
+                 aria-label="Country United States of America Required" name="country"
+                 id="country--country">United States of America</button><input type="text" class="mirror" value="c-us"></div>
+  </div>
+
+  <div class="field">
+    <label for="address--countryRegion">State<abbr aria-hidden="true">*</abbr></label>
+    <div><button class="pick" aria-haspopup="listbox" type="button" value=""
+                 aria-label="State Select One Required" name="countryRegion"
+                 id="address--countryRegion">Select One</button><input type="text" class="mirror" value=""></div>
+  </div>
+
+  <div class="field">
+    <label for="first">First Name<abbr aria-hidden="true">*</abbr></label>
+    <input id="first" aria-required="true" autocomplete="given-name">
+  </div>
+
+  <p><button type="submit">Submit Application</button></p>
+</form>
+<script>
+  var LISTS = {
+    'country--country': [['c-ca', 'Canada'], ['c-us', 'United States of America']],
+    'address--countryRegion': [['s-ca', 'California'], ['s-il', 'Illinois'], ['s-ny', 'New York']]
+  };
+  var open = null;
+  function close() { if (open) { open.remove(); open = null; } }
+  Object.keys(LISTS).forEach(function (id) {
+    var btn = document.getElementById(id), mirror = btn.nextElementSibling;
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      close();
+      var ul = document.createElement('ul');
+      ul.className = 'popup';
+      ul.setAttribute('role', 'listbox');
+      var r = btn.getBoundingClientRect();
+      ul.style.left = (r.left + window.scrollX) + 'px';
+      ul.style.top = (r.bottom + window.scrollY) + 'px';
+      LISTS[id].forEach(function (pair) {
+        var li = document.createElement('li');
+        li.setAttribute('role', 'option');
+        li.textContent = pair[1];
+        li.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          // ?stuck: the widget ignores the choice (a page that failed to
+          // take it); the button still says "Select One".
+          if (location.search.indexOf('stuck') >= 0) { close(); return; }
+          btn.textContent = pair[1];
+          btn.value = pair[0];
+          btn.setAttribute('aria-label', btn.getAttribute('aria-label').split(' ')[0] + ' ' + pair[1] + ' Required');
+          mirror.value = pair[0];
+          close();
+        });
+        ul.appendChild(li);
+      });
+      document.body.appendChild(ul);
+      open = ul;
+    });
+  });
+  document.addEventListener('click', close);
+  document.getElementById('f').addEventListener('submit', function (e) {
+    e.preventDefault();
+    window.__sent = true;
+  });
+</script>
+</body>
+</html>
