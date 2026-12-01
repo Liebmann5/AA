@@ -167,7 +167,7 @@ a defect in that document.**
 | `ruff check src --select F821` | Clean |
 | `mypy src/auto_apply` | Clean across 264 files |
 | `mypy --explicit-package-bases tests` | Clean |
-| CI matrix | Green on `{ubuntu, windows, macos}` × `{3.10, 3.12}` |
+| CI matrix | `{ubuntu, windows, macos}` × `{3.10, 3.11, 3.12, 3.13, 3.14, 3.15}` (18 legs) |
 | CI blocking since | 2026-09-05 |
 | Documentation gate | Added 2026-09-19 (ADR-017) |
 

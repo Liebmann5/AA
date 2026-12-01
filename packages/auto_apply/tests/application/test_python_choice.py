@@ -46,8 +46,111 @@ def test_a_suitable_host_python_is_used_and_nothing_is_downloaded() -> None:
 
 
 def test_ci_proven_minor_beats_a_newer_untested_one() -> None:
-    choice = _choose([_c("/a/python3.14", (3, 14, 0)), _c("/b/python3.10", (3, 10, 9))])
+    choice = _choose([_c("/a/python3.16", (3, 16, 0)), _c("/b/python3.10", (3, 10, 9))])
     assert choice.path == Path("/b/python3.10")
+
+
+def test_newest_tested_minor_beats_older_tested_minor() -> None:
+    """TEETH: among tested non-EOL minors, the installer prefers the newest."""
+    choice = _choose([
+        _c("/a/python3.11", (3, 11, 15)),
+        _c("/b/python3.12", (3, 12, 13)),
+        _c("/c/python3.15", (3, 15, 0)),
+        _c("/d/python3.13", (3, 13, 13)),
+    ])
+    assert choice.path == Path("/c/python3.15")
+    assert not any("not one of the versions" in n for n in choice.notes)
+    assert not any("end-of-life" in n.lower() for n in choice.notes)
+
+
+def test_eol_310_is_allowed_with_plain_warning_and_ranked_below_newer_tested() -> None:
+    """TEETH: Python 3.10 stays supported (zero-download on Ubuntu 22.04 LTS) with
+    a plain-words EOL warning, and loses to any newer tested minor when both exist."""
+    only_310 = _choose([_c("/usr/bin/python3.10", (3, 10, 20))])
+    assert only_310.kind == "host" and not only_310.download
+    assert any("end-of-life" in n.lower() and "--python managed" in n for n in only_310.notes)
+
+    both = _choose([_c("/usr/bin/python3.10", (3, 10, 20)), _c("/opt/py/python3.11", (3, 11, 15))])
+    assert both.path == Path("/opt/py/python3.11")
+
+
+def test_newer_than_tested_python_is_allowed_with_plain_warning() -> None:
+    """TEETH: a Python newer than the tested range (e.g. 3.16) is allowed with a
+    plain warning that dynamically names the tested range (never hardcoded 3.10, 3.12)."""
+    choice = _choose([_c("/usr/bin/python3.16", (3, 16, 0))])
+    assert choice.kind == "host" and not choice.download
+    assert any("3.10" in n and "3.15" in n and "--python managed" in n for n in choice.notes)
+
+
+def test_probe_source_verifies_tcl_not_just_tkinter_import() -> None:
+    """TEETH: PROBE_SOURCE must test tkinter.Tcl() so a build whose _tkinter
+    imports cleanly but lacks init.tcl is not misreported as GUI-capable."""
+    from auto_apply.application.services.install.python_choice import PROBE_SOURCE
+
+    assert "Tcl(" in PROBE_SOURCE
+
+
+def _linux_extras(py: tuple[int, int]) -> dict[str, tuple[bool, str]]:
+    from auto_apply.application.services.install.engine import extra_support
+
+    return extra_support("linux", "x86_64", None, python_version=py)
+
+
+def test_requested_extra_prefers_newest_host_that_supports_it_over_newer_host() -> None:
+    """TEETH: with 3.12 and 3.15 on the machine and --extra nlp, the installer
+    must pick 3.12 (where nlp works) rather than 3.15 (which drops nlp), and
+    explain plainly why 3.15 was passed over."""
+    choice = _choose(
+        [_c("/a/python3.12", (3, 12, 13)), _c("/b/python3.15", (3, 15, 2))],
+        requested_extras=("nlp",),
+        extra_checker=_linux_extras,
+    )
+    assert choice.kind == "host" and choice.path == Path("/a/python3.12")
+    assert not choice.download
+    assert any("3.15" in n and "nlp" in n for n in choice.notes)
+
+
+def test_requested_extra_falls_back_to_managed_when_only_host_drops_it() -> None:
+    """TEETH: when the only host Python (3.15) drops a requested extra (nlp) and
+    the machine is online, AA uses its own managed Python (3.12.15) instead of
+    silently dropping nlp, and explains why."""
+    choice = _choose(
+        [_c("/b/python3.15", (3, 15, 2))],
+        requested_extras=("nlp",),
+        extra_checker=_linux_extras,
+    )
+    assert choice.kind == "managed" and choice.download
+    assert any("3.15" in n and "nlp" in n for n in choice.notes)
+
+
+def test_when_no_python_supports_all_extras_fewest_losses_wins_and_explains_each_choice() -> None:
+    """TEETH: when no available Python supports every requested extra (e.g.
+    nlp + stealth with only 3.12 and 3.15), pick the one losing fewest extras
+    (3.12) and state plainly which extras each choice would lose."""
+    choice = _choose(
+        [_c("/a/python3.12", (3, 12, 13)), _c("/b/python3.15", (3, 15, 2))],
+        requested_extras=("nlp", "stealth"),
+        extra_checker=_linux_extras,
+    )
+    assert choice.kind == "host" and choice.path == Path("/a/python3.12")
+    joined = "\n".join(choice.notes)
+    assert "stealth" in joined and "nlp" in joined and "3.15" in joined and "3.12" in joined
+
+
+def test_os_blocked_extra_does_not_downgrade_newest_host() -> None:
+    """GUARD: an extra blocked by the OS on every Python (captcha on macOS)
+    causes a tie in lost extras, so newest supported host (3.15) still wins
+    and reports the loss plainly."""
+    from auto_apply.application.services.install.engine import extra_support
+
+    mac_extras = lambda py: extra_support("darwin", "arm64", (14, 0), python_version=py)  # noqa: E731
+    choice = _choose(
+        [_c("/a/python3.12", (3, 12, 13)), _c("/b/python3.15", (3, 15, 2))],
+        requested_extras=("captcha",),
+        extra_checker=mac_extras,
+    )
+    assert choice.kind == "host" and choice.path == Path("/b/python3.15")
+    assert any("captcha" in n for n in choice.notes)
 
 
 def test_a_host_without_tkinter_leads_to_aas_own_python() -> None:

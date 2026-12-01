@@ -17,9 +17,9 @@ Measured basis (apply_targets.txt, 2026-09/10, 20 real job-board pages):
       enough to be the application: several fillable controls in one form,
       or a file upload.
     - Apply intent is matched on the ACCESSIBLE NAME (rendered text, then
-      value / aria-label / title), English "apply" only — localization debt
-      with a known shape, same as RV-9. Non-English apply controls are
-      invisible until that debt is paid.
+      value / aria-label / title), English "apply" and "I'm interested"
+      only — localization debt with a known shape, same as RV-9.
+      Non-English apply controls are invisible until that debt is paid.
 
 Nothing here reads HTML comments or unrendered page data: if a site does
 not render an employer URL, AA does not go looking for one.
@@ -32,7 +32,13 @@ from functools import lru_cache
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
-_APPLY_LABEL_KEYWORDS: tuple[str, ...] = ("apply",)
+#: Apply intent in a control's accessible name. "I'm interested" is how some
+#: applicant tracking systems label the control that opens the application
+#: (all seven SmartRecruiters postings of the 2026-11-30 run ended on the
+#: posting because only "apply" was recognised). Both apostrophes, and none.
+_APPLY_LABEL_KEYWORDS: tuple[str, ...] = (
+    "apply", "i'm interested", "i\u2019m interested", "im interested",
+)
 
 #: A form with at least this many fillable controls (text inputs, selects,
 #: textareas — not hidden/submit/button) is substantial enough to BE the

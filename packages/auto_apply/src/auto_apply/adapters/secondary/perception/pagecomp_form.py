@@ -36,7 +36,6 @@ list, or False, per the port's contract.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 from collections.abc import Callable, Sequence
@@ -56,6 +55,7 @@ from auto_apply.domain.applications.form_model import (
 )
 from auto_apply.domain.applications.option_matching import is_placeholder, normalize
 from auto_apply.domain.ports.browser_port import ElementInterface
+from auto_apply.domain.services.page_signature import signature_of
 
 logger = logging.getLogger(__name__)
 
@@ -159,10 +159,13 @@ function aaInsideAny(node, els) {
 // the field's container, not the widget's own box: its text is not a value.
 // Native controls and every interactive ARIA widget count; the widget's own
 // popups (``popups``, from aaOwnPopups) and the controls inside them do not.
+// A listbox button carrying a form value is a dropdown field (pagecomp's
+// is_field_button).
 var AA_CONTROLS = 'input:not([type=hidden]), select, textarea, [role=combobox],' +
   '[role=checkbox], [role=radio], [role=switch], [role=textbox], [role=listbox],' +
   '[role=spinbutton], [role=slider], [role=searchbox], [contenteditable=""],' +
-  '[contenteditable=true]';
+  '[contenteditable=true], button[aria-haspopup=listbox][name],' +
+  'button[aria-haspopup=listbox][value]';
 function aaFieldBoundary(box, el, popups) {
   if (/^(label|form|fieldset|body|html)$/.test(box.localName)) return true;
   if (box.querySelector('label')) return true;
@@ -219,6 +222,45 @@ function aaErrorText(el) {
   }
   return out.join(' ');
 }
+// The items a list beside a text box shows as the box's answer (pagecomp's
+// chosen_items_of): a listbox that is not the box's own popup, alone with the
+// box in their nearest common container, every item of which the box's
+// description (aria-describedby) names. [] when there is no such list.
+function aaChosenItems(el) {
+  var root = el.getRootNode ? el.getRootNode() : document, desc = '';
+  (el.getAttribute('aria-describedby') || '').split(/\s+/).forEach(function (id) {
+    if (!id) return;
+    var d = (root.getElementById && root.getElementById(id)) || document.getElementById(id);
+    if (d) desc += ' ' + (d.getAttribute('aria-label') || d.textContent || '');
+  });
+  desc = desc.replace(/\s+/g, ' ').toLowerCase();
+  if (!desc.trim()) return [];
+  var popups = aaOwnPopups(el), node = el;
+  for (var i = 0; i < 8 && node.parentElement; i++) {
+    node = node.parentElement;
+    if (/^(form|fieldset|body|html)$/.test(node.localName)) return [];
+    var cs = node.querySelectorAll(AA_CONTROLS), others = [];
+    for (var k = 0; k < cs.length; k++) {
+      var c = cs[k];
+      if (c === el || c.contains(el) || el.contains(c) || aaInsideAny(c, popups)) continue;
+      others.push(c);
+    }
+    if (!others.length) continue;
+    if (others.length > 1 || (others[0].getAttribute('role') || '').toLowerCase() !== 'listbox') {
+      return [];
+    }
+    var items = [], opts = others[0].querySelectorAll('[role=option]');
+    for (var j = 0; j < opts.length; j++) {
+      var t = (opts[j].textContent || '').replace(/\s+/g, ' ').trim();
+      if (t) items.push(t);
+    }
+    for (var m = 0; m < items.length; m++) {
+      if (desc.indexOf(items[m].toLowerCase()) < 0) return [];
+    }
+    return items;
+  }
+  return [];
+}
 function aaState(el) {
   if (!el) return {present: false};
   var tag = el.localName, type = (el.getAttribute('type') || '').toLowerCase();
@@ -249,6 +291,10 @@ function aaState(el) {
     s.combo = true;
   } else if (tag === 'input' || tag === 'textarea') {
     s.value = el.value || '';
+    if (!s.value.trim() && tag === 'input') {
+      var chosen = aaChosenItems(el);
+      if (chosen.length) { s.value = chosen.join(', '); s.combo = true; }
+    }
   } else if (el.isContentEditable) {
     s.value = el.innerText || '';
   } else {
@@ -1061,6 +1107,9 @@ def _kind_of(doc: Any, r: Any, c: Any) -> str:
         return QuestionKind.FILE
     if t == "select":
         return QuestionKind.MULTI_SELECT if doc.has_attr(c.node, "multiple") else QuestionKind.SELECT
+    if c.chosen:
+        # A search box whose answer is the list of items chosen beside it.
+        return QuestionKind.COMBOBOX
     if t in ("role:combobox", "role:listbox") or role == "combobox" or (
             doc.attr(c.node, "aria-autocomplete") or "").lower() == "list" or (
             doc.attr(c.node, "aria-haspopup") or "").lower() == "listbox":
@@ -1138,12 +1187,10 @@ def _declared_lang(doc: Any, node: int) -> str:
 
 
 def _fp(url: str, keys: tuple[str, ...], step_label: str) -> str:
-    h = hashlib.sha256()
-    h.update((url.split("#", 1)[0]).encode("utf-8", "surrogatepass"))
-    for k in sorted(keys):
-        h.update(b"\x00" + k.encode("utf-8", "surrogatepass"))
-    h.update(b"\x01" + step_label.encode("utf-8", "surrogatepass"))
-    return h.hexdigest()[:20]
+    """The step's fingerprint: the one page signature's structure digest
+    (``domain/services/page_signature``) over its address, question keys and
+    step label."""
+    return signature_of(url, "", keys, step_label).structure_digest()
 
 
 __all__ = ["PagecompFormPage"]

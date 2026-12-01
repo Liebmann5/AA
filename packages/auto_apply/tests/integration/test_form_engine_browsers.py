@@ -22,7 +22,10 @@ ruling: design from three very different examples):
   widgets side by side in one container;
 * ``combobox_popup.html`` — an ARIA 1.2 combobox whose popup is a dialog
   holding the option list, open, in the same box as the shown selection;
-* ``german_wizard.html`` — a two-step form declared German (docs/adr/025).
+* ``german_wizard.html`` — a two-step form declared German (docs/adr/025);
+* ``listbox_buttons.html`` — dropdowns drawn as listbox buttons with a hidden
+  value mirror, and a multi-select whose chosen items sit in a list beside
+  its search box (both misread on a live form, 2026-11-30).
 
 These pins guard the code; they are not proof of behaviour on live sites —
 live runs are. Skipped when a browser stack is missing.
@@ -64,6 +67,7 @@ from auto_apply.domain.applications.answers import (  # noqa: E402
 )
 from auto_apply.domain.applications.external_steps import external_steps  # noqa: E402
 from auto_apply.domain.applications.form_localization import localize_step  # noqa: E402
+from auto_apply.domain.applications.form_model import QuestionKind  # noqa: E402
 from auto_apply.domain.models.profile import UserProfile  # noqa: E402
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "form_engine"
@@ -199,6 +203,10 @@ def _set_text(selector: str, value: str, root: str = "document") -> str:
     )
 
 
+#: Pre-write review prompts the last run approved (never asserted on values).
+REVIEWED: list[str] = []
+
+
 def _run(stack: Stack, profile: UserProfile, url: str,
          person: Callable[[str, str], str]) -> tuple[FormRunResult, list[str]]:
     stack.adapter.get(url)
@@ -206,6 +214,12 @@ def _run(stack: Stack, profile: UserProfile, url: str,
     asked: list[str] = []
 
     def gate(question: str, options: list[str], *, checkpoint: str = "", **kw: Any) -> str:
+        if checkpoint == "ANSWER_REVIEW" and "approve" in options:
+            # Phase 0 (P0-5): answers that need the person are shown before
+            # they are written; these tests approve them and are about the
+            # rest of the run.
+            REVIEWED.append(question)
+            return "approve"
         asked.append(checkpoint)
         return person(checkpoint, question)
 
@@ -458,7 +472,14 @@ def test_the_workflow_submits_only_through_the_gate(stack: Stack, profile: UserP
     workflow._research_observer = observer
     asked: list[tuple[str, str]] = []
 
+    reviewed: list[str] = []
+
     def gate(question: str, options: list[str], *, checkpoint: str = "", **kw: Any) -> str:
+        if checkpoint == "ANSWER_REVIEW":
+            # P0-5: shown with their values, privately, before anything is typed.
+            assert kw.get("private") is True
+            reviewed.append(question)
+            return "approve"
         asked.append((checkpoint, question))
         if checkpoint == "FORM_NEEDS_ANSWERS":
             stack.js(_set_text("#why", "Because I like robots."))
@@ -597,3 +618,79 @@ def test_icon_fallback_text_and_wrapped_radios(stack: Stack, profile: UserProfil
     assert state == {"address": state["address"] or "?", "resume": 1, "python": "yes",
                      "sponsor": "no", "sponsor_box": "true"}, state
     assert state["address"], "the address field was recognised and filled"
+
+
+def test_listbox_buttons_and_a_chosen_items_list(stack: Stack, profile: UserProfile,
+                                               base_url: str) -> None:
+    """A ``<button aria-haspopup="listbox">`` with a name or value is one
+    dropdown question; the hidden text input mirroring its value is not a
+    question; a fill is checked against the text the button shows. A list of
+    chosen items that the search box's description names is the box's
+    answer, not a separate question, and an answer the person already gave
+    there is kept."""
+    stack.adapter.get(f"{base_url}/listbox_buttons.html")
+    page = PagecompFormPage(stack.adapter, access={"level": "dom"})
+    step = page.read_step()
+    assert step is not None
+    labels = sorted(q.label.rstrip("*").strip() for q in step.questions)
+    assert labels == ["Country", "First Name", "How Did You Hear About Us?", "State"], labels
+    by = {q.label.rstrip("*").strip(): q for q in step.questions}
+    assert by["State"].kind == QuestionKind.COMBOBOX
+    assert by["How Did You Hear About Us?"].kind == QuestionKind.COMBOBOX
+    states = page.read_states([by["Country"].primary, by["State"].primary,
+                               by["How Did You Hear About Us?"].primary])
+    assert [s.value for s in states] == [
+        "United States of America", "", "Company Career Website"], [s.value for s in states]
+
+    def person(checkpoint: str, question: str) -> str:
+        raise AssertionError(f"nothing to ask the person: {checkpoint} {question}")
+
+    result, asked = _run(stack, profile, f"{base_url}/listbox_buttons.html", person)
+
+    assert result.status == READY_TO_SUBMIT, result.reason
+    assert asked == []
+    shown = stack.js(
+        "const b = id => document.getElementById(id);"
+        " return {state: b('address--countryRegion').textContent,"
+        " state_value: b('address--countryRegion').value,"
+        " state_mirror: b('address--countryRegion').nextElementSibling.value,"
+        " country: b('country--country').textContent,"
+        " heard_box: b('source--source').value, first: b('first').value};")
+    assert shown == {"state": "Illinois", "state_value": "s-il", "state_mirror": "s-il",
+                     "country": "United States of America", "heard_box": "",
+                     "first": "Ada"}, shown
+    assert result.counters()["prefilled"] >= 2, "Country and the chosen source were kept"
+    assert not stack.js("return !!window.__sent"), "nothing was sent"
+
+
+def test_an_unlinked_list_beside_a_search_box_is_not_its_value(
+        stack: Stack, base_url: str) -> None:
+    """GUARD: the browser-side read keeps the same two conditions as the
+    reader — the description names every item, and the box and the list
+    are alone in their container — else the box reads empty."""
+    stack.adapter.get(f"{base_url}/chosen_items_unlinked.html")
+    page = PagecompFormPage(stack.adapter, access={"level": "dom"})
+    step = page.read_step()
+    assert step is not None
+    boxes = [q for q in step.questions if q.label in ("Languages", "Tools")]
+    assert len(boxes) == 2, [q.label for q in step.questions]
+    assert [s.value for s in page.read_states([q.primary for q in boxes])] == ["", ""]
+
+
+def test_a_choice_the_listbox_button_never_shows_is_not_counted_filled(
+        stack: Stack, profile: UserProfile, base_url: str) -> None:
+    """A fill is checked against what the button shows: when the widget
+    ignores the click and still says "Select One", State is not answered and
+    the person is asked, never told it is done."""
+    seen: list[str] = []
+
+    def person(checkpoint: str, question: str) -> str:
+        seen.append(question)
+        stack.js("document.getElementById('address--countryRegion').textContent = 'Illinois';")
+        return "done"
+
+    result, asked = _run(stack, profile, f"{base_url}/listbox_buttons.html?stuck=1", person)
+
+    assert asked == ["FORM_NEEDS_ANSWERS"], asked
+    assert "State" in seen[0]
+    assert result.status == READY_TO_SUBMIT, result.reason

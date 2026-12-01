@@ -6,9 +6,9 @@ live at the repository root and in `docs/`.
 | | |
 | --- | --- |
 | **What it is** | Deterministic, local, zero-shot comprehension of unfamiliar web interfaces, applied to job applications |
-| **State** | Pre-alpha. **No release, and no application has ever been submitted.** See [`docs/STATUS.md`](docs/STATUS.md) |
+| **State** | Pre-alpha. **No release yet; first two confirmed submissions (Workable, 2026-11-26).** See [`docs/STATUS.md`](docs/STATUS.md) |
 | **Licence** | MIT |
-| **Python** | 3.10+ (3.10 and 3.12 in CI) |
+| **Python** | 3.10–3.15 (all six in CI; 3.10 carries an upstream EOL warning) |
 | **Requires** | A browser — Chrome, Chromium, Firefox or Edge |
 
 ## Install and run

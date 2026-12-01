@@ -106,12 +106,16 @@ EXTRA_ORDER: tuple[str, ...] = (
 
 
 def extra_support(
-    system: str, machine: str, macos_version: tuple[int, int] | None
+    system: str,
+    machine: str,
+    macos_version: tuple[int, int] | None,
+    python_version: tuple[int, int] | None = None,
 ) -> dict[str, tuple[bool, str]]:
-    """(installable, plain-words reason) per extra for this machine.
+    """(installable, plain-words reason) per extra for this machine and Python.
 
     system: "darwin" | "linux" | "win32". macos_version: (14, 0) etc, or
-    None on non-Macs.
+    None on non-Macs. python_version: (major, minor) of the target Python, or
+    None when only platform constraints are known.
     """
     table = {name: (True, "") for name in EXTRA_ORDER}
     if system == "darwin":
@@ -124,6 +128,32 @@ def extra_support(
                 "macOS 14 or newer; this Mac has no wheel to install",
             )
         table["captcha"] = (False, "vosk publishes no macOS wheel")
+    if python_version is not None:
+        maj, mn = python_version
+        ver = f"{maj}.{mn}"
+        if python_version >= (3, 12):
+            table["stealth"] = (
+                False,
+                f"undetected-chromedriver 3.5.5 imports distutils, which Python 3.12 removed "
+                f"(unavailable on Python {ver}; AutoApply's default Selenium browser works without it)",
+            )
+        if python_version >= (3, 15):
+            table["nlp"] = (
+                False,
+                f"spaCy and its compiled NLP dependencies have no prebuilt wheels for "
+                f"Python {ver} in this release; AutoApply core works without it",
+            )
+            if table["semantic"][0]:
+                table["semantic"] = (
+                    False,
+                    f"PyTorch and scikit-learn have no prebuilt wheels for "
+                    f"Python {ver} in this release; AutoApply core works without it",
+                )
+            table["research"] = (
+                False,
+                f"pandas and pyarrow have no prebuilt wheels for "
+                f"Python {ver} in this release; AutoApply core works without it",
+            )
     return table
 
 
@@ -288,11 +318,28 @@ class InstallEngine:
             needs_download=bool(downloads) and not env.offline,
         )
 
-    def _resolve_extras(self) -> tuple[list[str], list[tuple[str, str]]]:
+    def _chosen_python_minor(self) -> tuple[int, int] | None:
+        raw = self.python_choice().version
+        try:
+            major, minor, *_ = (int(p) for p in raw.split("."))
+            return (major, minor)
+        except ValueError:
+            return None
+
+    def _resolve_extras(
+        self, python_version: tuple[int, int] | None = None
+    ) -> tuple[list[str], list[tuple[str, str]]]:
         requested = list(self.env.extras)
         if "all" in requested:
             requested = [n for n in EXTRA_ORDER]
-        table = extra_support(self.env.system, self.env.machine, self._macos_version())
+        if python_version is None and (self._python is not None or self._uv_ok()):
+            python_version = self._chosen_python_minor()
+        table = extra_support(
+            self.env.system,
+            self.env.machine,
+            self._macos_version(),
+            python_version=python_version,
+        )
         supported: list[str] = []
         skipped: list[tuple[str, str]] = []
         for name in requested:
@@ -505,6 +552,16 @@ class InstallEngine:
             return {"UV_PYTHON": choice.version, "UV_PYTHON_PREFERENCE": "only-managed"}
         return {"UV_PYTHON": str(choice.path), "UV_PYTHON_DOWNLOADS": "never"}
 
+    def _requested_extra_names(self) -> tuple[str, ...]:
+        raw = list(self.env.extras)
+        if "all" in raw:
+            return EXTRA_ORDER
+        seen: list[str] = []
+        for name in raw:
+            if name in EXTRA_ORDER and name not in seen:
+                seen.append(name)
+        return tuple(seen)
+
     def python_choice(self) -> PythonChoice:
         """Which Python the environment is built on. Decided once per run."""
         if self._python is not None:
@@ -539,6 +596,7 @@ class InstallEngine:
             managed_present = python_dir.is_dir() and any(
                 env.pins["PYTHON_VERSION"] in child.name for child in python_dir.iterdir()
             )
+            macos_ver = self._macos_version()
             choice = choose(
                 candidates,
                 managed_present=managed_present,
@@ -547,6 +605,10 @@ class InstallEngine:
                 previous=previous,
                 offline=env.offline,
                 host_discovery=host_discovery,
+                requested_extras=self._requested_extra_names(),
+                extra_checker=lambda py: extra_support(
+                    env.system, env.machine, macos_ver, python_version=py
+                ),
             )
         except PythonChoiceError as exc:
             raise InstallError(str(exc)) from exc
@@ -645,7 +707,17 @@ class InstallEngine:
     ) -> None:
         """Each extra is its own attempt; a failure is reported, never fatal —
         the core environment already succeeded."""
+        table = extra_support(
+            self.env.system,
+            self.env.machine,
+            self._macos_version(),
+            python_version=self._chosen_python_minor(),
+        )
         for name in plan.extras_supported:
+            ok, reason = table.get(name, (True, ""))
+            if not ok:
+                report.extras_skipped.append((name, reason))
+                continue
             lock = (source / "uv.lock").exists()
             args = ["sync", "--no-dev", "--inexact"] + (["--frozen"] if lock else [])
             if self.env.offline:

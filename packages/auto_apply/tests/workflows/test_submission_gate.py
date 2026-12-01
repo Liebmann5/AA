@@ -39,6 +39,10 @@ from auto_apply.domain.ports.interrupt_policy_port import (
     ProfileBasedInterruptPolicy,
 )
 
+_FORM_PAGE = ("<html><body><form><input name='a'><input name='b'><input name='c'>"
+              "</form></body></html>")
+_CONFIRMATION_PAGE = "<html><body>thank you for applying</body></html>"
+
 _JOB = Job(
     title="Software Engineer",
     company="Acme Corp",
@@ -66,7 +70,11 @@ def _workflow(
 
     browser = MagicMock()
     browser.current_url = _JOB.url
-    browser.page_source = "<html><body>thank you for applying</body></html>"
+    # Before the click the page is the form; the click leads to a
+    # confirmation page at a new address. Phase 1's outcome evidence counts
+    # only what first appears after the click, so a page that showed the
+    # confirmation all along would rightly read as unclear.
+    browser.page_source = _FORM_PAGE
     browser.title = "Applied"
 
     wf = ApplicationsWorkflow(
@@ -96,6 +104,13 @@ def _workflow(
     # One clickable submit button is always available, so any refusal to submit
     # is the gate's decision and never "no button found".
     wf._get_clickable_elements = lambda: [MagicMock(text="Submit Application")]
+
+    def _lands_on_confirmation(*a, **k):
+        browser.page_source = _CONFIRMATION_PAGE
+        browser.current_url = _JOB.url + "/thank-you"
+
+    if isinstance(interaction_port, MagicMock) and interaction_port.click.side_effect is None:
+        interaction_port.click.side_effect = _lands_on_confirmation
     return wf
 
 

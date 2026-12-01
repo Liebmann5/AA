@@ -88,6 +88,89 @@ CONFIRMATION_PHRASES: dict[str, dict[str, tuple[str, ...]]] = {
             "received your application",
         ),
     },
+    # ── Beyond English (Phase 1) ─────────────────────────────────────────
+    # Written by AA's maintainers from standard vocabulary and NOT yet
+    # reviewed by native speakers (``CONFIRMATION_REVIEW``). The same bar
+    # holds: only phrases that do not occur in ordinary posting or form
+    # text — each names the application AND says it was sent or received.
+    # A phrase alone can never make AA report "submitted": the outcome
+    # model (``outcome_evidence``) needs a second, independent sign, and a
+    # phrase already on the page before the click never counts.
+    "es": {
+        "generic": (
+            "gracias por postularte",
+            "gracias por tu postulación",
+            "gracias por su postulación",
+            "hemos recibido tu solicitud",
+            "hemos recibido su solicitud",
+            "tu solicitud ha sido enviada",
+            "su solicitud ha sido enviada",
+            "solicitud enviada correctamente",
+            "postulación enviada",
+            "candidatura enviada",
+            "hemos recibido tu candidatura",
+        ),
+    },
+    "de": {
+        "generic": (
+            "vielen dank für ihre bewerbung",
+            "danke für deine bewerbung",
+            "ihre bewerbung wurde erfolgreich",
+            "deine bewerbung wurde erfolgreich",
+            "ihre bewerbung ist bei uns eingegangen",
+            "bewerbung erfolgreich übermittelt",
+            "bewerbung erfolgreich gesendet",
+        ),
+    },
+    "fr": {
+        "generic": (
+            "merci pour votre candidature",
+            "nous avons bien reçu votre candidature",
+            "votre candidature a bien été envoyée",
+            "votre candidature a été envoyée",
+            "votre candidature a bien été transmise",
+            "candidature envoyée",
+        ),
+    },
+    "it": {
+        "generic": (
+            "grazie per la tua candidatura",
+            "grazie per la sua candidatura",
+            "abbiamo ricevuto la tua candidatura",
+            "la tua candidatura è stata inviata",
+            "candidatura inviata",
+        ),
+    },
+    "pt": {
+        "generic": (
+            "obrigado pela sua candidatura",
+            "obrigada pela sua candidatura",
+            "recebemos a sua candidatura",
+            "recebemos sua candidatura",
+            "sua candidatura foi enviada",
+            "candidatura enviada com sucesso",
+        ),
+    },
+    "nl": {
+        "generic": (
+            "bedankt voor je sollicitatie",
+            "bedankt voor uw sollicitatie",
+            "we hebben je sollicitatie ontvangen",
+            "wij hebben uw sollicitatie ontvangen",
+            "je sollicitatie is verzonden",
+            "uw sollicitatie is verzonden",
+        ),
+    },
+}
+
+#: Who has checked each language's confirmation phrases. "baseline": built
+#: and tested with AA on live runs. "unreviewed": standard vocabulary,
+#: awaiting a native speaker. The outcome record stamps the evidence
+#: version, so a result can be traced to the tables that produced it.
+CONFIRMATION_REVIEW: dict[str, str] = {
+    "en": "baseline",
+    "es": "unreviewed", "de": "unreviewed", "fr": "unreviewed",
+    "it": "unreviewed", "pt": "unreviewed", "nl": "unreviewed",
 }
 
 #: Confirmation signals in the URL itself. Not localized — paths do not

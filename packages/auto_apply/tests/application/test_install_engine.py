@@ -604,3 +604,113 @@ def test_tar_extraction_names_its_filter__guard(tmp_path: Path) -> None:
         with tarfile.open(archive) as tf:
             install_engine._extract_tar_safely(tf, dest)
     assert (dest / "uv-dir" / "uv").read_bytes() == b"uv"
+
+
+def test_extra_support_refuses_extras_without_wheels_for_315_plainly() -> None:
+    """TEETH: on Python 3.15, extras without cp315 wheels (nlp, semantic, research)
+    are refused with plain messages while browser/ai/captcha remain installable."""
+    table = extra_support("linux", "x86_64", None, python_version=(3, 15))
+    for blocked in ("nlp", "semantic", "research"):
+        ok, reason = table[blocked]
+        assert ok is False, blocked
+        assert "3.15" in reason and reason.strip(), (blocked, reason)
+    for ok_extra in ("browser", "ai", "captcha"):
+        assert table[ok_extra][0] is True, ok_extra
+
+
+def test_extra_support_refuses_stealth_on_python_312_and_newer() -> None:
+    """TEETH (measured on 3.11 vs 3.12): undetected-chromedriver 3.5.5 imports
+    distutils, removed in 3.12; stealth is allowed on 3.10-3.11 and refused plainly
+    on 3.12+ without breaking core."""
+    assert extra_support("linux", "x86_64", None, python_version=(3, 11))["stealth"][0] is True
+    for minor in (12, 13, 14, 15):
+        ok, reason = extra_support("linux", "x86_64", None, python_version=(3, minor))["stealth"]
+        assert ok is False, minor
+        assert "distutils" in reason and "3.12" in reason, (minor, reason)
+
+
+def test_install_engine_passes_chosen_python_minor_to_extra_support(tmp_path: Path) -> None:
+    """TEETH: on a 3.15 host Python, blocked extras (nlp, stealth) are skipped
+    with plain messages while core and browser still sync cleanly."""
+    payload = _uv_archive_bytes()
+    host = tmp_path / "system" / "bin" / "python3.15"
+    host.parent.mkdir(parents=True)
+    host.write_text("host 3.15", encoding="utf-8")
+
+    class _Host315Runner(FakeRunner):
+        def __call__(self, cmd: list[str], **kwargs):
+            if "python" in cmd and "list" in cmd:
+                self.calls.append((list(cmd), dict(kwargs)))
+                row = {"path": str(host), "implementation": "cpython", "variant": "default"}
+                return SimpleNamespace(returncode=0, stdout=json.dumps([row]), stderr="")
+            if cmd and cmd[0] == str(host):
+                self.calls.append((list(cmd), dict(kwargs)))
+                probe = {"v": [3, 15, 0], "impl": "CPython", "bits": 64, "ssl": True, "sqlite3": True, "tkinter": True}
+                return SimpleNamespace(returncode=0, stdout=json.dumps(probe), stderr="")
+            return super().__call__(cmd, **kwargs)
+
+    env = _make_env(
+        tmp_path,
+        payload,
+        runner=_Host315Runner(),
+        python_request=str(host),
+        extras=("nlp", "stealth", "browser"),
+    )
+    engine = InstallEngine(env)
+    report = engine.execute(engine.build_plan())
+    assert report.extras_installed == ["browser"]
+    skipped_names = {name for name, _ in report.extras_skipped}
+    assert skipped_names == {"nlp", "stealth"}
+    sync_extra_args = [
+        c[c.index("--extra") + 1]
+        for c, _ in env.runner.calls
+        if "sync" in c and "--extra" in c
+    ]
+    assert sync_extra_args == ["browser"]
+
+
+def test_install_engine_picks_host_supporting_requested_extra_over_newer_315(
+    tmp_path: Path,
+) -> None:
+    """TEETH: end-to-end wiring — with host 3.12 and 3.15 on the machine and
+    --extra nlp, InstallEngine passes extra_support into python_choice so 3.12
+    is chosen, nlp installs cleanly, and nothing is downloaded."""
+    payload = _uv_archive_bytes()
+    host312 = tmp_path / "system" / "bin" / "python3.12"
+    host315 = tmp_path / "system" / "bin" / "python3.15"
+    host312.parent.mkdir(parents=True)
+    host312.write_text("host 3.12", encoding="utf-8")
+    host315.write_text("host 3.15", encoding="utf-8")
+
+    class _TwoHostsRunner(FakeRunner):
+        def __call__(self, cmd: list[str], **kwargs):
+            if "python" in cmd and "list" in cmd:
+                self.calls.append((list(cmd), dict(kwargs)))
+                rows = [
+                    {"path": str(host315), "implementation": "cpython", "variant": "default"},
+                    {"path": str(host312), "implementation": "cpython", "variant": "default"},
+                ]
+                return SimpleNamespace(returncode=0, stdout=json.dumps(rows), stderr="")
+            if cmd and cmd[0] == str(host315):
+                self.calls.append((list(cmd), dict(kwargs)))
+                probe = {"v": [3, 15, 2], "impl": "CPython", "bits": 64, "ssl": True, "sqlite3": True, "tkinter": True}
+                return SimpleNamespace(returncode=0, stdout=json.dumps(probe), stderr="")
+            if cmd and cmd[0] == str(host312):
+                self.calls.append((list(cmd), dict(kwargs)))
+                probe = {"v": [3, 12, 13], "impl": "CPython", "bits": 64, "ssl": True, "sqlite3": True, "tkinter": True}
+                return SimpleNamespace(returncode=0, stdout=json.dumps(probe), stderr="")
+            return super().__call__(cmd, **kwargs)
+
+    env = _make_env(
+        tmp_path,
+        payload,
+        runner=_TwoHostsRunner(),
+        extras=("nlp",),
+    )
+    engine = InstallEngine(env)
+    report = engine.execute(engine.build_plan())
+    assert report.extras_installed == ["nlp"]
+    assert report.extras_skipped == []
+    sync_envs = [kw.get("env") or {} for c, kw in env.runner.calls if "sync" in c]
+    assert sync_envs and all(e.get("UV_PYTHON") == str(host312) for e in sync_envs)
+    assert any("3.15" in n and "nlp" in n for n in report.notes)

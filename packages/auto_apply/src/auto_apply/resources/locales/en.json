@@ -395,6 +395,10 @@
     "not_accepted": "The page did not accept this step. It reports a problem with:\n{problems}\nPlease correct them in the browser window, then choose “done” so AA tries again, or choose “skip” to leave this application.",
     "review_answers": "AA filled {count} answer(s) on {where} of {application} that you asked to check before they are sent:",
     "review_answers_instructions": "Look at them in the browser window and change anything that is not right there. Then choose “done” to let AA go on, or “skip” to leave this application.",
+    "propose_answers": "AA would write {count} answer(s) on {where} of {application} that you asked to check first. Nothing is typed until you approve:",
+    "propose_answers_instructions": "Choose “approve” to let AA write them, “answer myself” to type them into the form yourself, or “skip” to leave this application.",
+    "tick": "tick it",
+    "untick": "leave it unticked",
     "review_step_check": "Please check these answers in particular: {items}.",
     "test_page": "This page of {application} is a test or assessment (a timer or a code editor is showing). AA never takes tests for you. If you want to go on, take it yourself in the browser window until the application form shows again, then choose “done”. Choose “skip” to leave this application."
   },
@@ -416,7 +420,9 @@
     "summary_end": "Check the browser window, then choose “submit” or “skip”.",
     "needs_person": "AA is set to send applications without asking, but this one has things you asked to see first, or that the page says must be done first. Choose “submit” to send it, or “skip” to leave it.",
     "summary_pending": "Answers you asked to check before sending: {items}.",
-    "summary_external": "The page says these must be done first: {items}. AA never opens them or takes tests for you."
+    "summary_external": "The page says these must be done first: {items}. AA never opens them or takes tests for you.",
+    "page_unidentified": "AA can't identify this page for the {title} application at {company} on {host}: it is not a form AA can read, and not a page AA knows (a sign-in, a closed posting, a check that you are human). If the application form is somewhere on this page, bring it up in the browser window, then choose “continue”. Choose “skip” to leave this application.",
+    "new_required": "The {title} application at {company} changed while you were checking it: it now also asks {items}, and these are still empty. Answer them in the browser window, then choose “done”, or choose “skip” to leave this application. Nothing has been sent."
   },
   "options": {
     "done": "Done",

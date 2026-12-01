@@ -1,7 +1,7 @@
 ---
 title: Installing AutoApply
 status: reviewed
-last_verified: 2026-10-10
+last_verified: 2026-12-01
 verified_against: "install.sh / install.ps1 / INSTALL-WINDOWS.bat / INSTALL-MAC.command / INSTALL-LINUX.sh / application/services/install/engine.py"
 audience: users
 ---
@@ -29,11 +29,16 @@ on Windows).
    AutoApply, and the downloaded folder can be deleted.
 
 The installer uses the files you downloaded, so it works before any release
-exists. A suitable Python already on your computer (3.10 or newer, with
-tkinter for the window) is used as it is and never changed or removed; only
-when there is none does the installer download AutoApply's own Python into
-the AA folder. `--python managed` (or `-Python managed` on Windows) always
-uses AutoApply's own; `--python PATH` names one.
+exists. A suitable Python already on your computer (3.10–3.15, with working
+tkinter for the window; newest tested non-EOL version that supports any
+requested `--extra` options preferred) is used as it is and never changed or
+removed. Python 3.10 (end-of-life upstream) and untested newer versions (3.16+)
+are still allowed with a plain warning. Only when there is none — or when a
+requested extra needs a version the host lacks — does the installer download
+AutoApply's own Python into the AA folder. If no available Python supports
+every requested extra, the report says plainly which extras each choice would
+lose. `--python managed` (or `-Python managed` on Windows) always uses
+AutoApply's own; `--python PATH` names one.
 
 ## The one command
 

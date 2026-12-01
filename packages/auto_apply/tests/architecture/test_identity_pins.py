@@ -544,11 +544,6 @@ EXPECTED_DIGEST_MODULES: dict[str, list[str]] = {
     # neither family below, never written to a research row.
     "adapters/secondary/annotation/detector_sample_source.py": ["hashlib.sha256"],
     "adapters/secondary/persistence/database.py": ["hashlib.sha256"],
-    # Step fingerprint (application step engine): a digest of a form step's
-    # address and question keys, so the engine tells a step it has already
-    # worked (a loop) from a new one. In memory for one attempt only; never in
-    # a row, the evidence or a log. Not an identity of anything.
-    "adapters/secondary/perception/pagecomp_form.py": ["hashlib.sha256"],
     "adapters/secondary/research/research_exporter.py": ["hashlib.sha256"],
     # Bundle verification (item 10): file hashes, the recomputed digest and
     # the signed-payload hash. Verification only — it mints no identity.
@@ -563,6 +558,10 @@ EXPECTED_DIGEST_MODULES: dict[str, list[str]] = {
     "adapters/secondary/research/signal_aggregator.py": ["hashlib.sha256", "hmac.new"],
     "adapters/secondary/security/data_protection.py": ["hashlib.sha256"],
     "application/services/data_processing/deduplication_manager.py": ["hashlib.md5"],
+    # Submission journal (Phase 0, P0-3): the per-frame SHA-256 checksum that
+    # tells a torn or corrupt record from a whole one. An integrity digest of
+    # AA's own records; it mints no identity.
+    "application/services/data_processing/submit_intent_journal.py": ["hashlib.sha256"],
     # The uv archive checksum for the installer — a FILE integrity digest,
     # never an identity (declared deliberately, D11).
     "application/services/install/bootstrap_pins.py": ["hashlib.sha256"],
@@ -571,6 +570,10 @@ EXPECTED_DIGEST_MODULES: dict[str, list[str]] = {
     # never joined to research rows, so it is not a posting identity.
     "application/services/labelling.py": ["hashlib.sha256"],
     "domain/models/math_dom.py": ["hashlib.md5"],
+    # Submit-token values digest (Phase 0, P0-1; AA_ENGINE_MATH.md §3): binds
+    # the answers a person approved to the one click that may send them. In
+    # memory for one attempt only — never a row, a log line or an identity.
+    "domain/services/comparators.py": ["hashlib.sha256"],
     # Page copies (item 6): the plain digest of a cleaned copy's bytes (local
     # file name and WARC payload digest, never in a row), the nonce
     # commitment research rows carry, and the nonce itself — HMAC under the
@@ -583,6 +586,14 @@ EXPECTED_DIGEST_MODULES: dict[str, list[str]] = {
     # research (a guessable URL could be recovered); not a posting identity.
     "domain/models/page_record.py": ["hashlib.sha256"],
     "domain/models/timing.py": ["hashlib.sha256"],
+    # The page signature (Phase 1, AA_ENGINE_MATH §9): a digest of a page's
+    # address, kind, question keys (and, for the content digest, prompts and
+    # requiredness), so every engine can tell a step it has already worked
+    # (a loop) from a new one, and see a question appear during a review.
+    # It replaces the form reader's own step fingerprint. In memory for one
+    # attempt only; never in a row, the evidence or a log. Not an identity
+    # of anything.
+    "domain/services/page_signature.py": ["hashlib.sha256"],
     # Replay (item 7): corpus and artifact digests, the text digest in each
     # record, and replay signal ids derived from (copy, type, index). Result
     # identifiers — never a company or posting identity, and never keyed.

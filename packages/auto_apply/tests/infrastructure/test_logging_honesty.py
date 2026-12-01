@@ -143,3 +143,38 @@ def test_setup_logging_debug_console_level(_preserve_logging) -> None:
     assert any(h.level == logging.DEBUG for h in console_handlers), (
         "no console handler at DEBUG after setup_logging(console_level=DEBUG)"
     )
+
+
+# ── Phase 1: one scrub per record; posting ids in addresses survive ─────────
+
+
+def test_a_record_through_two_handlers_is_scrubbed_once() -> None:
+    """TEETH: the one filter instance sits on the console AND the file
+    handler; at 965299d the second pass re-read the first pass's
+    placeholders, so the 2026-11-30 run log showed "[PHONE [VALUE
+    REDACTED]" and "Address [VALUE REDACTED] REDACTED]"."""
+    f = PIIRedactingFilter()
+    record = logging.LogRecord("x", logging.INFO, __file__, 1,
+                               "call %s; Address 12345 Main", ("555-123-4567",), None)
+    assert f.filter(record) and f.filter(record)
+    assert record.getMessage() == "call [PHONE REDACTED]; Address [VALUE REDACTED] Main"
+    second = PIIRedactingFilter()
+    second._scrub = lambda text: pytest.fail("a scrubbed record was scrubbed again")  # type: ignore[method-assign]
+    assert second.filter(record)
+
+
+def test_scrubbing_is_idempotent() -> None:
+    """TEETH: as above, at the scrub itself."""
+    f = PIIRedactingFilter()
+    once = f._scrub("call 555-123-4567, phone: 5551234567, email a@b.co")
+    assert f._scrub(once) == once
+
+
+def test_a_ten_digit_posting_id_in_an_address_is_not_a_phone() -> None:
+    """TEETH: at 965299d ".../jobs/5494567008" became "[PHONE REDACTED]", so
+    the run log could not say which posting was which. A phone in a query
+    value is still redacted."""
+    f = PIIRedactingFilter()
+    assert f._scrub("https://job-boards.greenhouse.io/memx/jobs/5494567008") == \
+        "https://job-boards.greenhouse.io/memx/jobs/5494567008"
+    assert "5551234567" not in f._scrub("https://x.example/a?tel=5551234567")

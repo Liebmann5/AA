@@ -294,8 +294,14 @@ class ResilientNavigator:
                     )
                     return True
 
+                # The validator logs WHY it refused the page (a blocked page,
+                # or results for another search than the one asked); this
+                # line only says the route did not give a usable page. It
+                # used to say "blocked or invalid" for both, which read as a
+                # block when the engine had merely dropped a site: filter.
                 logger.warning(
-                    "ResilientNavigation: %s resulted in a blocked or invalid page.",
+                    "ResilientNavigation: %s reached a page this search cannot use "
+                    "(the reason is logged just above).",
                     strategy.name,
                 )
 

@@ -43,9 +43,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        # 3.10 is the requires-python floor (ruff is the only thing holding
-        # it); 3.12 is the mypy config's python_version. Both are exercised.
-        python: ["3.10", "3.12"]
+        # Every supported minor declared in packages/auto_apply/pyproject.toml
+        # classifiers is exercised across all three OSes (18 legs).
+        # tests/infrastructure/test_python_support_parity.py enforces parity.
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
 
     steps:
       # Full tree required: two pins read docs/adr/012_fail_closed_submission_gate.md

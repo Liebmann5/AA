@@ -165,3 +165,19 @@ def test_unnamed_options_are_each_counted() -> None:
     """GUARD: without a name there is no group to recognise; unchanged."""
     many = "".join("<input type='checkbox'>" for _ in range(3))
     assert apply_target.page_has_fillable_form(_form(many)) is True
+
+
+def test_a_refused_page_is_not_reported_as_blocked(monkeypatch, caplog) -> None:
+    """TEETH (#28): the navigator said "resulted in a blocked or invalid page"
+    whenever the validator refused a page, including when the engine had
+    only dropped a site: filter (a usable page answering another search).
+    The validator logs its own reason; the navigator no longer claims a
+    block it never saw."""
+    monkeypatch.setattr(nav.time, "sleep", lambda s: None)
+    tried: list[str] = []
+    navigator = ResilientNavigator(_Browser(), [_Strategy("DirectURL", tried)])
+    with caplog.at_level("WARNING", logger=nav.logger.name):
+        navigator.navigate_with_fallback(SimpleNamespace(), SimpleNamespace(), lambda: False)
+    lines = [r.getMessage() for r in caplog.records if "DirectURL" in r.getMessage()]
+    assert lines and not any("blocked" in m for m in lines), lines
+    assert any("cannot use" in m for m in lines), lines

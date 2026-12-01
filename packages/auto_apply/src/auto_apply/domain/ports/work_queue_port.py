@@ -99,13 +99,53 @@ class WorkQueuePort(ABC):
 
     @abstractmethod
     def record_application_permanently(
-        self, job_url: str, company: str, outcome: str, session_id: str
+        self, job_url: str, company: str, outcome: str, session_id: str,
+        job_key: str | None = None, attempt_id: str | None = None,
     ) -> None:
-        """Persists an application to the permanent cross-session log."""
+        """Persists an application to the permanent cross-session log. A
+        blocking row is never weakened (see DatabaseManager)."""
+
+    # ── The day-one research record (Phase 0, P0-6). Optional: a store that
+    # keeps none ignores the calls. Never given a value or page text.
+    def log_field_review(
+        self, *, session_id: str, attempt_id: str, question_key: str, field_kind: str,
+        ats_family: str, form_language: str, trust_level: str, decision: str,
+        source: str, confidence_bucket: int, step_index: int,
+    ) -> None:
+        """One answer decision (see DatabaseManager.log_field_review)."""
+
+    def log_outcome_channel(self, *, attempt_id: str, channel: str,
+                            first_firing_ms: int) -> None:
+        """One outcome channel's first firing after a submit click."""
+
+    def log_validation_event(self, *, attempt_id: str, question_key: str,
+                             page_index: int, message_present: bool) -> None:
+        """One validation flag the page showed."""
+
+    def log_outcome_watch(self, *, session_id: str, attempt_id: str, journal_id: str,
+                          window_ms: int, window_source: str, end_ms: int, stop_reason: str,
+                          posterior_pct: int, verdict: str, first_positive_ms: int | None,
+                          person_label: str, evidence_version: str) -> None:
+        """One watched submit (see DatabaseManager.log_outcome_watch)."""
+
+    def outcome_arrivals(self) -> list[int]:
+        """Arrival times of submits known to have gone through; [] when the
+        store keeps none (the window then stays at its fallback)."""
+        return []
+
+    def record_attempt_outcome(
+        self, job_url: str, job_key: str, outcome: str, attempt_id: str
+    ) -> None:
+        """Settle one submission attempt's outcome durably (the submission
+        journal's writer). Raises on failure."""
+        self.record_application_permanently(
+            job_url=job_url, company="", outcome=outcome, session_id="journal",
+            job_key=job_key or None, attempt_id=attempt_id or None,
+        )
 
     @abstractmethod
-    def has_applied_previously(self, job_url: str) -> bool:
-        """True if this URL was successfully applied in any prior session."""
+    def has_applied_previously(self, job_url: str, job_key: str | None = None) -> bool:
+        """True if this URL or job key has a blocking outcome in any prior session."""
 
     @abstractmethod
     def record_job_discovery(self, job_obj: Any, session_id: str | None = None) -> bool:

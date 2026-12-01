@@ -229,6 +229,17 @@ applications:
   dom_stabilization_poll_interval_s: 0.25
   # Token budget for GPT4All custom-question answers.
   custom_answer_max_tokens: 150
+  #! Phase 0: when the step engine fails to build, the old form filler
+  #! (which skips the pre-write review) runs only if this is true.
+  legacy_fallback: false
+  #! After a submit click AA watches the page for the outcome (Phase 1,
+  #! AA_ENGINE_MATH.md §6): how often it looks (ms); the watch window (s) it
+  #! uses until 59 submissions with a known arrival time measure one; and the
+  #! longest window it will ever use (s). It stops early once the evidence
+  #! is decisive or the form shows an error.
+  outcome_poll_ms: 500
+  outcome_watch_s: 15.0
+  outcome_watch_max_s: 60.0
 
   # ── The application step engine (read, decide, act, verify, advance) ──
   # "steps": the step engine fills every step of the form (default).
@@ -304,6 +315,9 @@ applications:
   # Bounds: questions handled per step; hops to reach the form (frames count).
   max_questions_per_step: 80
   max_apply_hops: 3
+  # Pages AA cannot identify, in a row on one site, before it skips that
+  # site for the rest of the session (0 never skips).
+  unidentified_pages_per_site: 2
 
   # ── Human-like interaction timing (BehaviorParameters / TimingProfile) ──
   # These feed BehaviorParameters.from_config() → TimingProfile.
@@ -322,6 +336,18 @@ applications:
 # ─────────────────────────────────────────────────────────────────────────────
 # GPT4All local LLM settings
 # ─────────────────────────────────────────────────────────────────────────────
+# ─── Storage (Phase 0) ───────────────────────────────────────────────────────
+storage:
+  #! Submit from a data folder inside a synced folder (OneDrive, Dropbox,
+  #! Google Drive). Off: a synced profile can be written from two machines
+  #! and send the same application twice. AA_ALLOW_SYNCED_PROFILE=1 also
+  #! allows it (a development checkout).
+  allow_synced_profile: false
+  #! auto | removable | fixed. The database's durability on its medium:
+  #! fixed → WAL; removable or anything AA cannot tell → DELETE journal with
+  #! synchronous=EXTRA (survives a pulled stick or a power cut).
+  medium: auto
+
 gpt4all:
   # GGUF model filename — auto-downloaded to ~/.cache/gpt4all/ on first use.
   model: "Meta-Llama-3-8B-Instruct.Q4_0.gguf"
