@@ -153,6 +153,23 @@ from its first tag onward.
 
 ### Fixed
 
+- **A data folder inside OneDrive is now recognised on Windows.** The check
+  copied the environment into a dict, and on Windows that copy names the
+  variable `ONEDRIVE`, not `OneDrive`, so it never matched; it also reads
+  each OneDrive account's folder from the registry. A checkout inside
+  OneDrive now refuses to submit until the person opts in
+  (`AA_ALLOW_SYNCED_PROFILE=1` or `storage.allow_synced_profile`).
+
+- **A drive that cannot be written is no longer reported as "another AA
+  window".** The profile lock now says why it refused: another process holds
+  it, the system has no OS lock, or the lock file cannot be opened or locked
+  (a stick pulled and put back while its old mount lingers). Each has its own
+  message.
+
+- **Window tests build one Tk root per test session**, as AA builds one per
+  process; on Windows a second Tk start in one process failed intermittently
+  under pytest's output capture.
+
 - **The log filter scrubs each record once and spares posting ids.** The one
   filter sits on two handlers, and its second pass re-read its own
   placeholders ("[PHONE [VALUE REDACTED]"); a ten-digit id in an address

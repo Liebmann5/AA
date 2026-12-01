@@ -250,6 +250,11 @@ _ARM_REFUSALS: dict[str, str] = {
     "journal-write-failed": "AA could not record the submission safely before sending it, "
                             "so it did not send it",
     "profile-locked": "another AA window is using this profile, so this one does not submit",
+    "profile-lock-unsupported": "this system offers no way to stop two AA windows submitting "
+                                "from one profile, so AA does not submit here",
+    "profile-storage-unwritable": "the drive holding AA's data cannot be written (was it "
+                                  "unplugged or disconnected?), so nothing is sent; reconnect "
+                                  "it, wait until it appears again, then try again",
     "synced-folder": "AA's data folder is inside a synced folder, so AA does not submit "
                      "from it (set storage.allow_synced_profile, or "
                      "AA_ALLOW_SYNCED_PROFILE=1, to allow it)",

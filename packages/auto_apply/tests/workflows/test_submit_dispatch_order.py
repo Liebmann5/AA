@@ -184,6 +184,7 @@ def test_every_refusal_the_journal_names_has_words_for_the_person() -> None:
     names = {v for k, v in vars(sij).items()
              if k.isupper() and isinstance(v, str) and k not in ("__all__",)
              and k in ("JOURNAL_CORRUPT", "JOURNAL_UNAVAILABLE", "PROFILE_LOCKED",
+                       "PROFILE_LOCK_UNSUPPORTED", "PROFILE_STORAGE",
                        "SYNCED_FOLDER", "UNRESOLVED_ATTEMPT", "WRITE_FAILED")}
     assert names == set(aw._ARM_REFUSALS)
 

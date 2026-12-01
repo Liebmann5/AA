@@ -11,6 +11,13 @@ power loss, which would block submission until someone deletes it by hand.
 On a platform with neither OS lock the lock is never acquired, so AA refuses
 to submit there (fail closed) and says why.
 
+A refusal says *why* (``ProfileLock.refusal``): another process holds the
+lock (``HELD``), the platform has no OS lock (``UNSUPPORTED``), or the lock
+file cannot be opened or locked for any other reason (``STORAGE``) — on a
+stick that was pulled and put back while its old mount lingers, every write
+fails with an I/O error, and telling the person "another AA window is using
+this profile" would send them looking for a window that does not exist.
+
 The lock is taken once, on the first attempt to arm a submission, and held
 for the rest of the process. Discovery, vetting and startup never need it: a
 second AA on the same profile runs, it just cannot submit.
@@ -26,7 +33,12 @@ claims a path is *not* synced; it only reports a root it found.
 Documented sources used (and nothing else):
 
 * OneDrive: the ``OneDrive``, ``OneDriveConsumer`` and ``OneDriveCommercial``
-  environment variables.
+  environment variables (looked up without regard to case: on Windows,
+  ``os.environ`` copied into a dict has upper-case names only), and on
+  Windows each account's ``UserFolder`` under
+  ``HKCU\\Software\\Microsoft\\OneDrive\\Accounts`` — the folder OneDrive itself
+  records, present even when the variables are not (a service, a scheduled
+  task, a shell started before OneDrive signed in).
 * Dropbox: ``info.json`` at ``%APPDATA%\\Dropbox``, ``%LOCALAPPDATA%\\Dropbox``
   (Windows) or ``~/.dropbox`` (macOS/Linux); each of its ``personal`` /
   ``business`` entries carries a ``path``.
@@ -38,6 +50,7 @@ An unreadable or missing source means "not detected", never an error.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -49,6 +62,9 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "ALLOW_SYNCED_ENV_VAR",
+    "HELD",
+    "STORAGE",
+    "UNSUPPORTED",
     "ProfileLock",
     "detect_sync_root",
     "lock_supported",
@@ -61,6 +77,21 @@ __all__ = [
 ALLOW_SYNCED_ENV_VAR = "AA_ALLOW_SYNCED_PROFILE"
 
 _ONEDRIVE_VARS = ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
+_ONEDRIVE_ACCOUNTS_KEY = r"Software\Microsoft\OneDrive\Accounts"
+
+#: Why ``ProfileLock.acquire`` refused (``ProfileLock.refusal``).
+HELD = "held"
+UNSUPPORTED = "unsupported"
+STORAGE = "storage"
+
+#: Errors that mean "another process holds the lock", per platform: flock
+#: reports EWOULDBLOCK (== EAGAIN on Linux); msvcrt.locking with LK_NBLCK
+#: reports EACCES, or EDEADLOCK once its retries run out. Anything else is
+#: the storage failing, not contention.
+_HELD_ERRNOS = frozenset(
+    {errno.EAGAIN, errno.EWOULDBLOCK}
+    | ({errno.EACCES, getattr(errno, "EDEADLOCK", errno.EDEADLK)}
+       if sys.platform == "win32" else set()))
 
 
 def lock_supported() -> bool:
@@ -81,6 +112,7 @@ class ProfileLock:
     def __init__(self, path: Path) -> None:
         self._path = Path(path)
         self._fh: IO[bytes] | None = None
+        self._refusal: str | None = None
 
     @property
     def path(self) -> Path:
@@ -90,22 +122,31 @@ class ProfileLock:
     def held(self) -> bool:
         return self._fh is not None
 
+    @property
+    def refusal(self) -> str | None:
+        """Why the last ``acquire`` failed: ``HELD``, ``UNSUPPORTED`` or
+        ``STORAGE``; None when it succeeded or was never tried."""
+        return self._refusal
+
     def acquire(self) -> bool:
         """Take the lock without waiting. True when this object holds it.
 
         Idempotent while held. Never raises: a lock that cannot be taken is a
-        refusal to submit, not a crash.
+        refusal to submit, not a crash; ``refusal`` says which kind.
         """
         if self._fh is not None:
             return True
         if not lock_supported():
             logger.warning("profile lock: no OS lock on this platform; submission refused")
+            self._refusal = UNSUPPORTED
             return False
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             fh = open(self._path, "a+b")  # noqa: SIM115 — held for the process
         except OSError as exc:
-            logger.warning("profile lock: cannot open the lock file (%s)", type(exc).__name__)
+            logger.warning("profile lock: cannot open the lock file (%s, errno %s)",
+                           type(exc).__name__, exc.errno)
+            self._refusal = STORAGE
             return False
         try:
             if sys.platform == "win32":
@@ -117,10 +158,15 @@ class ProfileLock:
                 import fcntl  # noqa: PLC0415
 
                 fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        except OSError as exc:
             fh.close()
+            self._refusal = HELD if exc.errno in _HELD_ERRNOS else STORAGE
+            if self._refusal == STORAGE:
+                logger.warning("profile lock: cannot lock the lock file (%s, errno %s)",
+                               type(exc).__name__, exc.errno)
             return False
         self._fh = fh
+        self._refusal = None
         return True
 
     def release(self) -> None:
@@ -174,6 +220,37 @@ def _dropbox_roots(env: dict[str, str], home: Path) -> list[Path]:
     return roots
 
 
+def _onedrive_registry_roots() -> list[Path]:
+    """Each OneDrive account's ``UserFolder`` as OneDrive records it (Windows)."""
+    if sys.platform != "win32":
+        return []
+    try:
+        import winreg  # noqa: PLC0415
+    except ImportError:
+        return []
+    roots: list[Path] = []
+    try:
+        accounts = winreg.OpenKey(winreg.HKEY_CURRENT_USER, _ONEDRIVE_ACCOUNTS_KEY)
+    except OSError:
+        return roots
+    with accounts:
+        index = 0
+        while True:
+            try:
+                name = winreg.EnumKey(accounts, index)
+            except OSError:
+                break
+            index += 1
+            try:
+                with winreg.OpenKey(accounts, name) as account:
+                    folder, _kind = winreg.QueryValueEx(account, "UserFolder")
+            except OSError:
+                continue
+            if isinstance(folder, str) and folder.strip():
+                roots.append(Path(folder.strip()))
+    return roots
+
+
 def _google_drive_roots(home: Path) -> list[Path]:
     roots = [home / "My Drive"]
     if sys.platform == "win32":
@@ -209,10 +286,12 @@ def detect_sync_root(path: Path, *, env: dict[str, str] | None = None,
     except (OSError, RuntimeError):
         home = Path(".")
     found: list[tuple[str, Path]] = []
+    upper = {k.upper(): v for k, v in env.items()}
     for var in _ONEDRIVE_VARS:
-        val = env.get(var)
+        val = upper.get(var.upper())
         if val:
             found.append(("OneDrive", Path(val)))
+    found.extend(("OneDrive", r) for r in _onedrive_registry_roots())
     found.extend(("Dropbox", r) for r in _dropbox_roots(env, home))
     found.extend(("Google Drive", r) for r in _google_drive_roots(home))
     for vendor, root in found:

@@ -62,7 +62,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from auto_apply.application.services.profile_lock import ProfileLock
+from auto_apply.application.services.profile_lock import (
+    STORAGE,
+    UNSUPPORTED,
+    ProfileLock,
+)
 from auto_apply.domain.models.application_evidence import (
     BLOCKING_OUTCOMES,
     OUTCOME_VOCABULARY,
@@ -92,6 +96,8 @@ _MAX_PAYLOAD = 1 << 20
 JOURNAL_CORRUPT = "journal-corrupt"
 JOURNAL_UNAVAILABLE = "journal-unavailable"
 PROFILE_LOCKED = "profile-locked"
+PROFILE_LOCK_UNSUPPORTED = "profile-lock-unsupported"
+PROFILE_STORAGE = "profile-storage-unwritable"
 SYNCED_FOLDER = "synced-folder"
 UNRESOLVED_ATTEMPT = "unresolved-attempt"
 WRITE_FAILED = "journal-write-failed"
@@ -403,7 +409,7 @@ class SubmitIntentJournal:
         if self._synced_root:
             raise ArmRefused(SYNCED_FOLDER, self._synced_root)
         if not self._lock.acquire():
-            raise ArmRefused(PROFILE_LOCKED, str(self._lock.path))
+            raise ArmRefused(self._lock_refusal(), str(self._lock.path))
         with self._mutex:
             if self._blocks_locked(job_key, legacy_url):
                 raise ArmRefused(UNRESOLVED_ATTEMPT)
@@ -431,6 +437,16 @@ class SubmitIntentJournal:
                 self._seq -= 1
                 raise
 
+    def _lock_refusal(self) -> str:
+        """The reason to report when the profile lock was not taken: only a
+        lock another process holds is "profile-locked"."""
+        refusal = self._lock.refusal
+        if refusal == STORAGE:
+            return PROFILE_STORAGE
+        if refusal == UNSUPPORTED:
+            return PROFILE_LOCK_UNSUPPORTED
+        return PROFILE_LOCKED
+
     def reconcile(self, write_outcome: OutcomeWriter) -> list[AttemptView]:
         """Make every unresolved attempt's blocking state durable in the
         database, then resolve it (spec R1–R3). Returns the attempts it
@@ -442,7 +458,7 @@ class SubmitIntentJournal:
         if self._unusable:
             raise IntentJournalError(self._unusable)
         if not self._lock.acquire():
-            raise ArmRefused(PROFILE_LOCKED, str(self._lock.path))
+            raise ArmRefused(self._lock_refusal(), str(self._lock.path))
         settled: list[AttemptView] = []
         for view in self.unresolved():
             if view.state is AttemptState.ACKED and view.outcome in BLOCKING_OUTCOMES:

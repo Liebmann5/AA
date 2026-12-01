@@ -5,6 +5,7 @@ Builds the real window; skipped where there is no display (headless CI).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any, get_args
 from unittest.mock import MagicMock
 
@@ -19,14 +20,17 @@ from ..application.test_motion_settings import _profile_dict  # noqa: E402
 
 
 @pytest.fixture()
-def root():
-    try:
-        r = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    r.withdraw()
-    yield r
-    r.destroy()
+def root(tk_root: Any) -> Iterator[Any]:
+    """The session's one Tk root (conftest.tk_root). The editor is a
+    Toplevel on it; after the test every window the test made is destroyed,
+    with the window-wide wheel bindings the editor installs while the
+    pointer is over it, so the next test starts from a clean interpreter."""
+    before = set(tk_root.winfo_children())
+    yield tk_root
+    for window in set(tk_root.winfo_children()) - before:
+        window.destroy()
+    for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+        tk_root.unbind_all(sequence)
 
 
 def _editor(root: Any, profile: UserProfile, monkeypatch: pytest.MonkeyPatch):
