@@ -30,8 +30,17 @@ def test_pins_file_is_wellformed() -> None:
     for key in REQUIRED_KEYS:
         assert pins[key], key
     assert re.fullmatch(r"\d+\.\d+\.\d+", pins["UV_VERSION"])
-    assert re.fullmatch(r"3\.12\.\d+", pins["PYTHON_VERSION"]), (
-        "CI tests 3.10 and 3.12 — the pinned Python must be a CI-proven line"
+    assert re.fullmatch(r"3\.\d+\.\d+", pins["PYTHON_VERSION"])
+    from auto_apply.application.services.install.python_choice import (
+        EOL_MINORS,
+        supported_python_minors,
+    )
+
+    non_eol = set(supported_python_minors()) - set(EOL_MINORS)
+    pin_minor = tuple(int(p) for p in pins["PYTHON_VERSION"].split(".")[:2])
+    assert pin_minor in non_eol, (
+        f"pinned Python {pins['PYTHON_VERSION']!r} must be a CI-proven non-EOL minor "
+        f"(one of {sorted(non_eol)})"
     )
     checksum_keys = [k for k in pins if k.startswith("UV_SHA256_")]
     assert len(checksum_keys) == 6

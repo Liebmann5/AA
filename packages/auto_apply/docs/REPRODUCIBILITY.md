@@ -88,8 +88,8 @@ It writes three files:
 
 **The claim:** the same corpus and the same AA version give the same
 `replay.jsonl` and `manifest.json`, byte for byte, on any operating system and
-Python version AA supports. CI checks it on all six legs (Linux, Windows,
-macOS × Python 3.10, 3.12): `tests/research/test_replay.py` replays a committed
+Python version AA supports. CI checks it on all 18 legs (Linux, Windows,
+macOS × Python 3.10–3.15): `tests/research/test_replay.py` replays a committed
 synthetic corpus (`tests/fixtures/replay/`) and requires the committed bytes,
 in-process and again in a separate process with a different hash seed.
 

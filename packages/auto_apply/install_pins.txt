@@ -6,8 +6,8 @@
 # this file and that no version literal lives anywhere else.
 #
 # Release process:
-#   1. Bump UV_VERSION / PYTHON_VERSION deliberately (CI must prove the
-#      Python — CI currently tests 3.10 and 3.12, hence 3.12.x below).
+#   1. Bump UV_VERSION / PYTHON_VERSION deliberately (must be a non-EOL
+#      Python minor tested in CI — see packages/auto_apply/pyproject.toml).
 #   2. Fill the six UV_SHA256_* values from the published .sha256 assets at
 #      https://github.com/astral-sh/uv/releases/tag/<UV_VERSION>.
 # A placeholder value makes the bootstrap REFUSE to install uv — by design:

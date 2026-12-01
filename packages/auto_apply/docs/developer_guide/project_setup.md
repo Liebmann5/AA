@@ -16,7 +16,7 @@ lockfile, and works identically on Windows, macOS, and Linux.
 
 ## Prerequisites
 
-- **Python 3.10 or newer** — [download from python.org](https://www.python.org/downloads/)
+- **Python 3.10–3.15** — [download from python.org](https://www.python.org/downloads/)
 - **Git** — [download from git-scm.com](https://git-scm.com/)
 - **uv** — install with `pip install uv` or follow the
   [official instructions](https://docs.astral.sh/uv/getting-started/installation/)
@@ -151,7 +151,7 @@ Black reformats your code to a consistent style.  Configuration is in
 `[tool.black]` in `pyproject.toml`:
 
 - Line length: 88
-- Target Python version: 3.10
+- Target Python versions: 3.10–3.15
 
 ### Linting with Ruff
 

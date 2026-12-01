@@ -254,12 +254,15 @@ def install_action_label(needs_download: bool) -> str:
 
 
 def extras_for_display(
-    system: str, machine: str, macos_version: tuple[int, int] | None
+    system: str,
+    machine: str,
+    macos_version: tuple[int, int] | None,
+    python_version: tuple[int, int] | None = None,
 ) -> list[tuple[str, bool, str]]:
     """(name, installable, plain-words reason) in the engine's canonical
     order — the GUI checkbutton row and the CLI's --extra share the one
     table through here."""
-    table = extra_support(system, machine, macos_version)
+    table = extra_support(system, machine, macos_version, python_version=python_version)
     return [(name, *table[name]) for name in EXTRA_ORDER if name in table]
 
 

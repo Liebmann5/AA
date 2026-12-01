@@ -1,7 +1,7 @@
 ---
 title: Installation
 status: reviewed
-last_verified: 2026-10-10
+last_verified: 2026-12-01
 verified_against: "packages/auto_apply/pyproject.toml extras; CI matrix; INSTALL-WINDOWS.bat / INSTALL-MAC.command / INSTALL-LINUX.sh"
 audience: users
 ---
@@ -25,7 +25,7 @@ audience: users
 
 | | |
 | --- | --- |
-| **Python** | 3.10 or newer. CI exercises 3.10 and 3.12 |
+| **Python** | 3.10–3.15 (all six exercised in CI; 3.10 is end-of-life upstream and carries a warning; newer versions are allowed with a warning) |
 | **Browser** | Chrome, Chromium, Firefox or Edge. **Required** — AA refuses to start a session without one ([ADR-013](../adr/013_static_path_retirement.md)) |
 | **Operating system** | Windows, macOS or Linux. All three are in CI |
 | **Disk** | ~300 MB for a core install. Optional tiers are much larger |

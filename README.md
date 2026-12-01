@@ -3,7 +3,7 @@
 **Deterministic, local, zero-shot comprehension of unfamiliar web interfaces — applied to job applications.**
 
 [![CI](https://github.com/Liebmann5/AA/actions/workflows/ci.yml/badge.svg)](https://github.com/Liebmann5/AA/actions/workflows/ci.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.12-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.10-3.15](https://img.shields.io/badge/python-3.10%E2%80%933.15-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange.svg)](packages/auto_apply/docs/STATUS.md)
 
@@ -73,7 +73,7 @@ pretending to run without one.
 
 ## Requirements
 
-- Python 3.10 or newer (3.10 and 3.12 are both exercised in CI)
+- Python 3.10–3.15 (all six minors exercised in CI; 3.10 is end-of-life upstream and carries a plain warning; newer versions are allowed with a warning)
 - One of Chrome, Chromium, Firefox or Edge
 - ~300 MB of disk for a core install; no administrator rights needed
 - No API keys, no account, no network service
