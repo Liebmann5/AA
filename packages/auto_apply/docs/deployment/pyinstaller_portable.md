@@ -42,7 +42,7 @@ profile, or temporary folders.
 You need these installed **on your build machine only** (not on the target
 USB machine):
 
-- **Python 3.10+** (the same version AA targets)
+- **Python 3.10–3.15** (the versions AA supports)
 - **AA source code** (cloned from the repository)
 - **PyInstaller** (`pip install pyinstaller`)
 - **Portable browser binaries** (see [Step 2](#2-bundle-portable-browsers))

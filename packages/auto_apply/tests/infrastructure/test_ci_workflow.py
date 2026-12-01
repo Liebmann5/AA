@@ -22,8 +22,12 @@ yaml = pytest.importorskip("yaml")
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
+from auto_apply.application.services.install.python_choice import (
+    supported_python_minors,
+)
+
 _EXPECTED_OSES = {"ubuntu-latest", "windows-latest", "macos-latest"}
-_EXPECTED_PYTHONS = {"3.10", "3.12"}
+_EXPECTED_PYTHONS = {f"{maj}.{mn}" for maj, mn in supported_python_minors()}
 _PACKAGE_DIR = "packages/auto_apply"
 
 
@@ -74,8 +78,7 @@ def test_matrix_exercises_the_python_floor_and_the_mypy_config_version() -> None
     pythons = {str(p) for p in job["strategy"]["matrix"].get("python", [])}
     assert _EXPECTED_PYTHONS <= pythons, (
         f"matrix is missing Python versions: {sorted(_EXPECTED_PYTHONS - pythons)}. "
-        "3.10 is the requires-python floor and ruff is the only thing holding "
-        "it; 3.12 is the mypy config's python_version. Both must be exercised."
+        "Every supported minor declared in packages/auto_apply/pyproject.toml must be exercised."
     )
 
 

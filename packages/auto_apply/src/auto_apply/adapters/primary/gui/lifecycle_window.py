@@ -19,6 +19,7 @@ manual testing, said plainly.
 """
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from enum import Enum, auto
 from pathlib import Path
@@ -319,7 +320,9 @@ class LifecycleWindow(tk.Toplevel):
             "installed system-wide; your browser is detected, never installed."
         )
         self._clear_form()
-        extras = _w.extras_for_display(env.system, env.machine, _w.current_macos_version())
+        extras = _w.extras_for_display(
+            env.system, env.machine, _w.current_macos_version(), python_version=sys.version_info[:2]
+        )
         row = 0
         ttk.Label(self._form, text="Optional extras (only what this machine can install):").grid(
             row=row, column=0, sticky=tk.W

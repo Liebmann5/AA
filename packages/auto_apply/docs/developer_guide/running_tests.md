@@ -262,7 +262,7 @@ def test_salary_buckets(amount, expected):
 ## Continuous integration
 
 Four gates run in GitHub Actions on **Linux, Windows and macOS**, on Python
-**3.10 and 3.12** — six legs — on every push and pull request. The workflow is
+**3.10 through 3.15** — 18 legs — on every push and pull request. The workflow is
 `.github/workflows/ci.yml`.
 
 | Gate | Command (from `packages/auto_apply`) | Catches |

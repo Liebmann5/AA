@@ -110,7 +110,7 @@ vet → apply before the next search begins ([ADR-011](adr/011_discovery_pipelin
 
 ## What AA requires
 
-- Python 3.10 or newer.
+- Python 3.10–3.15 (all six exercised in CI; 3.10 carries an upstream EOL warning, and newer versions are allowed with a warning).
 - **A browser.** Chrome, Chromium, Firefox or Edge. AA no longer operates
   without one; it refuses to start a session rather than pretending
   ([ADR-013](adr/013_static_path_retirement.md)).

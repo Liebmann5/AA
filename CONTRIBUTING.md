@@ -19,8 +19,8 @@ library computer — and reporting exactly what happened.
 
 ### 1.1 Prerequisites
 
-- Python ≥ 3.10 (AA's supported floor — `packages/auto_apply/pyproject.toml`,
-  `requires-python`).
+- Python 3.10–3.15 (floor `>=3.10` and full minor list declared in
+  `packages/auto_apply/pyproject.toml`).
 - Git.
 - Nothing else. Everything below is handled by one tool.
 
@@ -253,7 +253,7 @@ that was supposed to prove them dead turned out to be the broken thing. See
 ## 7. Continuous integration
 
 AA's four gates run in GitHub Actions on **Linux, Windows and macOS**, on Python
-**3.10 and 3.12** — six legs — on every push and pull request
+**3.10 through 3.15** — 18 legs — on every push and pull request
 (`.github/workflows/ci.yml`):
 
 1. The pytest suite (which contains the boundary, architecture and docs pins).
