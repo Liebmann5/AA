@@ -96,6 +96,7 @@ from auto_apply.application.services.form_engine import (
     NO_ADVANCE,
     NO_FORM,
     NOT_CLICKED,
+    POSSIBLE_SUBMIT,
     READY_TO_SUBMIT,
     USER_SKIPPED,
     FormRunContext,
@@ -165,6 +166,18 @@ from auto_apply.domain.services.page_assessment import (
     is_challenge_frame,
 )
 from auto_apply.domain.types import PageType
+from auto_apply.domain.applications.form_purpose import is_application_entry
+from auto_apply.domain.services.outcome_evidence import (
+    EVIDENCE_VERSION,
+    FirstArrival,
+    page_channels,
+    posterior,
+    stop_reason,
+    verdict as evidence_verdict,
+    watch_window_ms,
+)
+from auto_apply.domain.services.page_assessment import confirmation_evidence
+from auto_apply.domain.services.page_signature import left_page, signature_of
 from auto_apply.domain.services.apply_target import (
     auth_dialog_present,
     find_apply_controls,
@@ -704,6 +717,7 @@ class ApplicationsWorkflow:
                 **self._run_statistics(),
             })
 
+        self._route_unconfirmed = False
         visited: set[str] = {job.url, posting_url, start_url}
         current = self._current_url(default=start_url)
         visited.add(current)
@@ -728,12 +742,17 @@ class ApplicationsWorkflow:
             # route and filled the posting's alert form, because that form
             # crossed the fillable bar (probe_item12, 2026-09).
             href = self._find_apply_href(url, html, visited)
+            # Is this page the application? The form reader answers
+            # (``form_purpose.is_application_entry``): a form that asks who
+            # the applicant is. A careers page's job search or a site's
+            # search box crossed the old "three fields in a form" bar.
+            is_application = self._landed_on_application(html)
             # A same-host apply link (a posting's own "/apply" or
             # "/application" page) is followed only when this page carries no
             # application form. Before this, only OFF-host links were
             # followed and same-host ones were never clicked either (they have
             # a navigable href), so every ATS posting stayed on the posting.
-            if href is None and not page_has_fillable_form(html):
+            if href is None and not is_application and not page_has_fillable_form(html):
                 href = self._find_apply_href(
                     url, html, visited, off_host_only=False
                 )
@@ -766,7 +785,7 @@ class ApplicationsWorkflow:
             # its Apply control (owner run 3, 2026-11-03: 0 of 5 forms
             # reached). The ATS match is used below, only once nothing is
             # left to follow.
-            if page_has_fillable_form(html):
+            if is_application:
                 break
 
             # ── Then a target-less apply control: click, as a person would ─
@@ -821,7 +840,11 @@ class ApplicationsWorkflow:
                     "and no further apply control",
                 )
             # No route was ever found: preserve the pre-12B behaviour of
-            # attempting the page as-is (it may be a weak-markup form page).
+            # attempting the page as-is (it may be a weak-markup form page),
+            # but only a form that asks who the applicant is will be filled
+            # (``FormRunContext.entry_requires_identity``). A start at the
+            # apply target vetting learned counts as an apply control.
+            self._route_unconfirmed = not apply_url
             break
 
         final_url = self._current_url(default=start_url)
@@ -829,6 +852,23 @@ class ApplicationsWorkflow:
             "landed_host": _host_of(final_url),
             "apply_route_hops": hops,
         })
+
+    def _landed_on_application(self, html: str) -> bool:
+        """Does the page the route landed on carry the application form?
+        The step engine's reader decides (one reading per landing); without
+        the step engine, the older structural bar (``page_has_fillable_form``)
+        is the fallback."""
+        engine = self._form_engine
+        if engine is None:
+            return page_has_fillable_form(html)
+        try:
+            step = engine.read_step()
+        except Exception as exc:
+            logger.debug("ApplicationsWorkflow: route reading failed: %s", type(exc).__name__)
+            return page_has_fillable_form(html)
+        if step is None:
+            return page_has_fillable_form(html)
+        return is_application_entry(step)
 
     def _current_url(self, default: str) -> str:
         """The browser's current URL as a plain string, or ``default``."""
@@ -2445,16 +2485,24 @@ class ApplicationsWorkflow:
 
         **Phase 0 write order (AA_ENGINE_MATH.md §2–§3a).** After the gate:
         read what the final step holds (the values the person just approved);
-        arm the attempt in the journal (flushed and read back) — refused, the
-        click never happens; mint the one-use token binding those values, the
+        re-read the page and ask about any required question that appeared
+        since the review (Phase 1, ``_recheck_before_arming``); arm the
+        attempt in the journal (flushed and read back) — refused, the click
+        never happens; mint the one-use token binding those values, the
         submit control's identity and who authorised it; re-read the values
         and refuse if the page changed any; consume the token; click — the
         ladder re-verifies the control before any rung can fire.
 
-        Uses the ONE page verdict: a confirmation is SUCCESS_PAGE, decided by
-        a strong phrase in VISIBLE text or a confirmation URL marker, and the
-        verdict's signals name which one decided. The outcome ladder
-        (SUBMITTED / PROBABLY_SUBMITTED / AMBIGUOUS) is unchanged.
+        **Phase 1 outcome (AA_ENGINE_MATH.md §6).** The page's channels are
+        read once before the click; only what arrives after it is evidence
+        (``FirstArrival``). The verdict is the posterior from pessimistic
+        priors: one positive group reaches PROBABLY_SUBMITTED at most, a
+        confirmation and a departure together reach SUBMITTED, an error on
+        the form vetoes. The watch stops when the outcome is decisive or the
+        window ends — never because the page went quiet. The window is
+        ``outcome_watch_s`` until 59 arrivals are on record, then the
+        largest of them, capped at ``outcome_watch_max_s``. Every watch is
+        logged with its window and stop reason (``outcome_watch_log``).
 
         Args:
             job: The job being applied to.
@@ -2540,6 +2588,15 @@ class ApplicationsWorkflow:
         # two Workable submissions read as "probably submitted" on that alone).
         pre_submit_url = self._current_url(default="")
 
+        # ── The form as it stands now (Phase 1) ───────────────────────────
+        # A question can appear while the person reviews (a consent box a
+        # site shows once a location is chosen). A required one still empty
+        # would make the page reject the submit after the click — and a
+        # dispatched attempt is never retried — so it is caught here.
+        stop = self._recheck_before_arming(job, final_step)
+        if stop is not None:
+            return evidence.model_copy(update={**stop, **self._run_statistics()})
+
         # ── Arm, mint, re-check, consume (Phase 0) ────────────────────────
         refusal = self._arm(job)
         if refusal:
@@ -2593,6 +2650,10 @@ class ApplicationsWorkflow:
                 "confidence": 1.0,
                 **self._run_statistics(),
             })
+        # The reading just before the click: a channel already showing here
+        # (a "thank you" line on the form page, an alert box the site always
+        # renders) is not evidence about the click (first arrival, §6).
+        baseline = self._page_channels(pre_submit_url)
         self._journal_mark(AttemptState.DISPATCHING)
         try:
             submit_result = self._interaction_port.click(
@@ -2647,13 +2708,16 @@ class ApplicationsWorkflow:
             "submit_effect": str(getattr(submit_result, "effect", "") or ""),
         })
 
-        # ── Wait for post-submit page to settle, watching each channel ────
-        # The same budget and the same "settled" stop as before; on the way,
-        # the first moment each outcome channel fires is noted for the
-        # day-one record (AA_ENGINE_MATH.md §6, §12). The verdict below is
-        # still made from the final read, exactly as before.
+        # ── Watch for the outcome (AA_ENGINE_MATH.md §6) ──────────────────
+        # Each channel's FIRST arrival after the click is noted; the watch
+        # stops when the evidence is decisive, when the form shows an error
+        # and nothing positive happened, or when the window ends. The window
+        # is the measured one once enough data exists, the configured
+        # fallback until then (``outcome_evidence.watch_window_ms``).
         watch_start = time.monotonic()
-        fired = self._watch_outcome_channels(pre_submit_url, watch_start)
+        arrival = FirstArrival(baseline=baseline)
+        window_ms, window_source = self._outcome_window()
+        end_ms, why = self._watch_outcome(pre_submit_url, watch_start, arrival, window_ms)
 
         # ── Collect post-submit state ─────────────────────────────────────
         post_url = ""
@@ -2672,60 +2736,38 @@ class ApplicationsWorkflow:
         if not isinstance(page_source, str):
             page_source = ""
 
-        url_changed = _left_the_form(pre_submit_url, post_url)
+        url_changed = left_page(pre_submit_url, post_url)
 
-        # ── Confirmation via the ONE page verdict ─────────────────────────
-        # A confirmation is SUCCESS_PAGE: a strong phrase in VISIBLE text
-        # (never raw page source) or a confirmation URL marker, with the
-        # deciding phrase or marker carried in the verdict's signals. The
-        # outcome ladder is unchanged; only the source of "was a
-        # confirmation seen?" changes.
-        page_kind = "unknown"
-        post_page = None
+        # The final read is a sample too: channels first seen here fire now.
+        final_ms = max(end_ms, int((time.monotonic() - watch_start) * 1000))
+        arrival.observe(page_channels(pre_url=pre_submit_url, url=post_url,
+                                      html=page_source), final_ms)
+        groups = arrival.groups()
         try:
-            post_page = assess_page(url=post_url, title=post_title, html=page_source)
-            page_kind = str(getattr(post_page.kind, "value", post_page.kind))
-            confirmation_seen = post_page.kind is PageType.SUCCESS_PAGE
-            found_phrases = [
-                signal.split(":", 1)[1]
-                for signal in post_page.signals
-                if signal.startswith("confirmation-")
-            ]
+            phrases, markers = confirmation_evidence(url=post_url, html=page_source)
         except Exception:
-            confirmation_seen = False
-            found_phrases = []
+            phrases, markers = (), ()
+        found_phrases = [p for p in (*phrases, *markers)
+                         if ("confirmation_phrase" in arrival.first_ms and p in phrases)
+                         or ("url_marker" in arrival.first_ms and p in markers)]
+
+        # ── Classify the outcome (the first-arrival posterior, §6) ─────────
+        p_sub = posterior(groups, final_ms, window_ms)
+        outcome = evidence_verdict(p_sub)
+        confidence = round(p_sub, 3)
 
         # What AA saw after the click, so a live run can be judged from the
         # log alone: hosts and path shape only, never a query string.
         logger.info(
             "ApplicationsWorkflow: after submit | job=%s form=%s now=%s "
-            "address_changed=%s page=%s confirmation=%s",
-            job.title, _url_shape(pre_submit_url), _url_shape(post_url),
-            url_changed, page_kind,
+            "address_changed=%s evidence=%s P(sent)=%.2f window=%dms(%s) stop=%s "
+            "confirmation=%s",
+            job.title, _url_shape(pre_submit_url), _url_shape(post_url), url_changed,
+            ",".join(f"{g}@{ms}" for g, ms in sorted(groups.items())) or "none",
+            p_sub, window_ms, window_source, why or "window",
             ",".join(found_phrases) or "none",
         )
-
-        # The final read is a sample too: channels first seen here fire now.
-        final_ms = int((time.monotonic() - watch_start) * 1000)
-        if post_page is not None:
-            for channel in _channels_of(pre_submit_url, post_url, page_source,
-                                        post_page.signals, post_page.kind):
-                fired.setdefault(channel, final_ms)
-        self._log_outcome_channels(fired)
-
-        # ── Classify the outcome ──────────────────────────────────────────
-        if confirmation_seen and url_changed:
-            outcome = "SUBMITTED"
-            confidence = 0.95
-        elif confirmation_seen:
-            outcome = "SUBMITTED"
-            confidence = 0.85
-        elif url_changed:
-            outcome = "PROBABLY_SUBMITTED"
-            confidence = 0.65
-        else:
-            outcome = "AMBIGUOUS"
-            confidence = 0.35
+        self._log_outcome_channels(arrival.first_ms)
 
         # ── Cooldown extraction from confirmation page ────────────────────
         for pattern in _COOLDOWN_PATTERNS:
@@ -2750,6 +2792,7 @@ class ApplicationsWorkflow:
                 )
 
         # ── The person's reading of an unclear result (opt-in checkpoint) ──
+        model_verdict = outcome
         outcome, confidence, person_note = self._confirm_ambiguous_submission(
             job, outcome, confidence
         )
@@ -2757,6 +2800,12 @@ class ApplicationsWorkflow:
             found_phrases = [*found_phrases, person_note]
         elif person_note:
             evidence = evidence.model_copy(update={"error_message": person_note})
+        self._log_outcome_watch(
+            window_ms=window_ms, window_source=window_source, end_ms=final_ms,
+            stop=why or "window", p_sub=p_sub, model_verdict=model_verdict,
+            first_positive_ms=arrival.first_positive_ms(),
+            person_label=_person_label(person_note),
+        )
 
         # ── Build final evidence ──────────────────────────────────────────
         evidence = evidence.model_copy(update={
@@ -2889,6 +2938,65 @@ class ApplicationsWorkflow:
             merged[key] = (key, kind, value)
         return list(merged.values())
 
+    def _recheck_before_arming(self, job: Job,
+                               final_step: FormStep | None) -> dict[str, Any] | None:
+        """Re-read the form just before arming. A question that appeared
+        since the person's review (``page_signature``: keys the reviewed
+        step did not have), required and still empty, is shown to the person
+        (answer it in the browser, then "done") once; if it is still empty,
+        nothing is sent. Returns the evidence update that stops the
+        submission, or None to go on. New questions the person already
+        answered, or optional ones, do not stop it (they are logged)."""
+        engine = self._form_engine
+        if engine is None or final_step is None:
+            return None
+        reviewed = signature_of(final_step.url, final_step.purpose, final_step.questions,
+                                final_step.step_label)
+        for round_ in range(2):
+            try:
+                fresh = engine.read_step()
+            except Exception:
+                fresh = None
+            if fresh is None or not fresh.has_form:
+                return None  # cannot tell: the value re-check and token still guard
+            now = signature_of(fresh.url, fresh.purpose, fresh.questions, fresh.step_label)
+            new_keys = [q.key for q in now.appeared_since(reviewed)]
+            if not new_keys:
+                return None
+            try:
+                missing = engine.missing_required(fresh, new_keys)
+            except Exception:
+                missing = []
+            logger.info(
+                "ApplicationsWorkflow: the form changed after review | job=%s new=%d "
+                "required_and_empty=%d", job.title, len(new_keys), len(missing),
+            )
+            if not missing:
+                return None
+            if round_ == 1 or self._approval_gate is None:
+                break
+            choice = self._ask_gate(
+                get_text("apply_prompts.new_required", title=job.title, company=job.company,
+                         items="; ".join(f"\u201c{m[:60]}\u201d" for m in missing[:6])),
+                ["done", "skip"], "FORM_NEEDS_ANSWERS",
+            )
+            if choice != "done":
+                return {
+                    "submit_clicked": False,
+                    "outcome": "USER_SKIPPED",
+                    "error_message": "the person chose to skip after a required question "
+                                     "appeared during the review",
+                    "confidence": 1.0,
+                }
+        return {
+            "submit_clicked": False,
+            "outcome": "FAILED_REQUIRED_FIELD",
+            "error_message": ("a required question appeared after the review and is still "
+                              "empty, so AA did not send the application"),
+            "unknown_required_field": (missing[0] if missing else "")[:200],
+            "confidence": 1.0,
+        }
+
     def _authorize_dispatch(self, identity: ControlIdentity, step_fingerprint: str):
         """The engine's confirmed "may submit" click: arm the attempt and mint
         a consumed one-use token for this control — or refuse (None)."""
@@ -3009,46 +3117,109 @@ class ApplicationsWorkflow:
             self._day_one("log_outcome_channel", attempt_id=self._attempt_id,
                           channel=channel, first_firing_ms=int(ms))
 
-    def _watch_outcome_channels(self, pre_url: str, start: float) -> dict[str, int]:
-        """Wait for the page to settle after the click — the budget and stop
-        rule of the former single wait — noting when each channel first
-        fires: cheap reads (address) every poll, the page itself every fifth."""
-        budget = float(self._cfg("applications.outcome_watch_s", 15.0))
+    def _log_outcome_watch(self, *, window_ms: int, window_source: str, end_ms: int,
+                           stop: str, p_sub: float, model_verdict: str,
+                           first_positive_ms: int | None, person_label: str) -> None:
+        """One row per watched submit: how long AA watched and why it stopped
+        (so an attempt where nothing fired is still on record — the
+        censoring §6 needs), the model's verdict, the first positive arrival
+        and the person's own reading when they gave one. No page text."""
+        attempt = getattr(self, "_submit_attempt", None)
+        self._day_one(
+            "log_outcome_watch",
+            session_id=self._session_id or "", attempt_id=self._attempt_id,
+            journal_id=(attempt.journal_id if attempt is not None else "") or "",
+            window_ms=int(window_ms), window_source=window_source, end_ms=int(end_ms),
+            stop_reason=stop, posterior_pct=int(round(p_sub * 100)),
+            verdict=model_verdict, first_positive_ms=first_positive_ms,
+            person_label=person_label, evidence_version=EVIDENCE_VERSION,
+        )
+
+    def _outcome_window(self) -> tuple[int, str]:
+        """The watch window (ms) and where it came from: measured from past
+        submissions that went through once there are enough of them, the
+        configured fallback until then (``outcome_evidence.watch_window_ms``)."""
+        try:
+            fallback = float(self._cfg("applications.outcome_watch_s", 15.0))
+        except (TypeError, ValueError):
+            fallback = 15.0
+        try:
+            ceiling = float(self._cfg("applications.outcome_watch_max_s", 60.0))
+        except (TypeError, ValueError):
+            ceiling = 60.0
+        arrivals: list[int] = []
+        reader = getattr(self._task_queue, "outcome_arrivals", None)
+        if callable(reader):
+            try:
+                got = reader()
+                arrivals = [int(x) for x in got] if isinstance(got, (list, tuple)) else []
+            except Exception as exc:
+                logger.debug("ApplicationsWorkflow: arrival times unavailable: %s",
+                             type(exc).__name__)
+        return watch_window_ms(arrivals, fallback_ms=int(fallback * 1000),
+                               ceiling_ms=int(max(ceiling, fallback) * 1000))
+
+    def _page_channels(self, pre_url: str) -> frozenset[str]:
+        """The outcome channels the page shows right now (never raises)."""
+        try:
+            url = getattr(self._browser, "current_url", "") or ""
+            html = getattr(self._browser, "page_source", "") or ""
+        except Exception:
+            return frozenset()
+        if not isinstance(url, str) or not isinstance(html, str):
+            return frozenset()
+        return page_channels(pre_url=pre_url, url=url, html=html)
+
+    def _watch_outcome(self, pre_url: str, start: float, arrival: FirstArrival,
+                       window_ms: int) -> tuple[int, str]:
+        """Watch the page after a submit click until the stopping rule says
+        stop (``outcome_evidence.stop_reason``). Returns the time watched (ms)
+        and the reason. The address is read every poll; the page every
+        second poll, because reading it is the costly part on a slow machine.
+        Without a DOM observer (no live browser) one reading is taken."""
         try:
             interval = max(0.1, float(self._cfg("applications.outcome_poll_ms", 500)) / 1000.0)
         except (TypeError, ValueError):
             interval = 0.5
-        fired: dict[str, int] = {}
         tick = 0
         while True:
             ms = int((time.monotonic() - start) * 1000)
             try:
                 url = getattr(self._browser, "current_url", "") or ""
                 url = url if isinstance(url, str) else ""
-                if _left_the_form(pre_url, url):
-                    fired.setdefault("url_change", ms)
-                if tick % 5 == 0:
-                    html = getattr(self._browser, "page_source", "") or ""
-                    title = getattr(self._browser, "title", "") or ""
-                    if isinstance(html, str) and isinstance(title, str):
-                        page = assess_page(url=url, title=title, html=html)
-                        for channel in _channels_of(pre_url, url, html, page.signals, page.kind):
-                            fired.setdefault(channel, ms)
+                if tick % 2 == 0:
+                    arrival.observe(self._page_channels(pre_url), ms)
+                elif left_page(pre_url, url):
+                    arrival.observe(("url_change",), ms)
             except Exception:
                 pass
             tick += 1
-            if self._dom_observer is None:
-                return fired
-            remaining = budget - (time.monotonic() - start)
-            if remaining <= 0:
-                return fired
+            why = stop_reason(arrival.groups(), ms, window_ms)
+            if why or self._dom_observer is None:
+                return ms, why
+            began = time.monotonic()
             try:
-                settled = bool(self._dom_observer.wait_for_dom_stable(
-                    timeout=min(interval, remaining)))
+                self._dom_observer.wait_for_dom_stable(timeout=interval)
             except Exception:
-                return fired
-            if settled:
-                return fired
+                return ms, "observer-failed"
+            rest = interval - (time.monotonic() - began)
+            if rest > 0:
+                time.sleep(rest)
+
+    def _watch_action(self) -> Callable[[], dict[str, int]]:
+        """For the step engine (``FormRunContext.watch_action``): take the
+        reading before a click; the returned function reports the evidence
+        groups that first appeared since."""
+        pre_url = self._current_url(default="")
+        arrival = FirstArrival(baseline=self._page_channels(pre_url))
+        start = time.monotonic()
+
+        def fired() -> dict[str, int]:
+            arrival.observe(self._page_channels(pre_url),
+                            int((time.monotonic() - start) * 1000))
+            return arrival.groups()
+
+        return fired
 
     def _record_application_outcome(self, evidence: ApplicationEvidence) -> None:
         """Persist result and publish the final application event.
@@ -3606,6 +3777,8 @@ class ApplicationsWorkflow:
             authorize_dispatch=self._authorize_dispatch,
             on_review=self._log_review,
             on_validation=self._log_validation,
+            watch_action=self._watch_action,
+            entry_requires_identity=bool(getattr(self, "_route_unconfirmed", False)),
         )
         result: FormRunResult | None = None
         try:
@@ -3679,20 +3852,28 @@ class ApplicationsWorkflow:
                 needs_person=self._needs_person(result),
                 final_step=result.final_step,
             )
-        elif status == NO_FORM and result.steps and result.steps[-1].advanced_by:
-            # The form went away after AA moved it on. The site may have taken
-            # the application (a control that said "Next" and submitted): record
-            # that honestly — never "nothing filled" — and, when the person
-            # asked to be consulted on unclear results, ask what they see.
-            clicked = result.steps[-1].advanced_by
+        elif status == POSSIBLE_SUBMIT or (
+                status == NO_FORM and result.steps and result.steps[-1].advanced_by):
+            # A click that moved the form on landed on a confirmation, or the
+            # form went away (EDGE_CASES N33: a control that said "Next" and
+            # submitted). The site may have taken the application: it goes on
+            # record as a possible submission — in the journal and both stores,
+            # under the posting's job key — so AA never applies to it again
+            # on its own, and it is never "nothing filled".
+            clicked = result.steps[-1].advanced_by if result.steps else ""
+            self._record_unexpected_dispatch(job, clicked)
+            fired = dict(result.dispatch_evidence)
+            window_ms, _src = self._outcome_window()
+            model = evidence_verdict(posterior(fired, window_ms, window_ms))
             outcome, confidence, note = self._confirm_ambiguous_submission(
-                job, "AMBIGUOUS", 0.5
+                job, model, 0.5
             )
             evidence = evidence.model_copy(update={
                 "outcome": outcome,
                 "submit_clicked": False,
                 "confidence": confidence,
                 "error_message": (
+                    result.reason[:200] if status == POSSIBLE_SUBMIT else
                     f"the form went away after AA clicked \u201c{clicked[:40]}\u201d; the "
                     "site may have taken the application"
                 ),
@@ -3730,6 +3911,29 @@ class ApplicationsWorkflow:
             evidence.to_log_string(), len(result.steps), self._fields_filled,
         )
         return evidence
+
+    def _record_unexpected_dispatch(self, job: Job, clicked: str) -> None:
+        """A click that was not a submit control may have sent the
+        application. Nothing could be journalled before it (AA did not know),
+        so the attempt is armed now and marked dispatched: the settlement
+        then records it UNKNOWN (or better, with evidence) in the journal
+        and in both stores under the job key, exactly like a submit click.
+        A refusal to arm (a synced folder, a corrupt journal) still leaves
+        the outcome in job history, which dedup reads by address."""
+        logger.warning(
+            "ApplicationsWorkflow: a click that was not a submit control (\u201c%s\u201d) "
+            "may have sent the application | job=%s", clicked[:40], job.title,
+        )
+        attempt = getattr(self, "_submit_attempt", None)
+        if attempt is not None and attempt.dispatched:
+            return
+        refusal = self._arm(job)
+        if refusal:
+            logger.error("ApplicationsWorkflow: the possible submission could not be "
+                         "journalled (%s); job history keeps it blocking", refusal)
+            return
+        if self._submit_attempt is not None:
+            self._submit_attempt.dispatched = True
 
     def _close_application_tab(self) -> None:
         """Close the tab the application was opened in (every exit path)."""
@@ -4122,33 +4326,14 @@ def _url_shape(url: str) -> str:
     return f"{parts.hostname or ''}{parts.path or ''}"[:120] or "?"
 
 
-def _channels_of(pre_url: str, url: str, html: str, signals: Any, kind: Any) -> list[str]:
-    """The outcome channels (AA_ENGINE_MATH.md §6) one page sample shows.
-    Measurement only — the verdict never reads this."""
-    out: list[str] = []
-    sigs = [str(x) for x in (signals or ())]
-    if any(x.startswith("confirmation-phrase:") for x in sigs):
-        out.append("confirmation_phrase")
-    if any(x.startswith("confirmation-url:") for x in sigs):
-        out.append("url_marker")
-    if _left_the_form(pre_url, url):
-        out.append("url_change")
-    if kind is PageType.SUCCESS_PAGE:
-        out.append("success_page")
-    if "fillable-form" not in sigs:
-        out.append("form_gone")
-    elif isinstance(html, str) and ('aria-invalid="true"' in html or 'role="alert"' in html):
-        out.append("error_banner")
-    return out
-
-
-def _left_the_form(before: str, after: str) -> bool:
-    """Did the page move on from the form after Submit? Compared without
-    query, fragment or a trailing slash, so a tracking parameter or a
-    "#top" is not a new page. Unknown on either side: no."""
-    if not before or not after:
-        return False
-    return _url_shape(before).rstrip("/") != _url_shape(after).rstrip("/")
+def _person_label(note: str) -> str:
+    """The person's own reading at the opt-in checkpoint, as a label for the
+    outcome record: "arrived", "not_arrived" or "" (no reading given)."""
+    if note == "confirmed by the person":
+        return "arrived"
+    if note.startswith("the person reported that the application did not"):
+        return "not_arrived"
+    return ""
 
 
 def _host_of(url: str) -> str:

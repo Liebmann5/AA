@@ -122,6 +122,17 @@ class WorkQueuePort(ABC):
                              page_index: int, message_present: bool) -> None:
         """One validation flag the page showed."""
 
+    def log_outcome_watch(self, *, session_id: str, attempt_id: str, journal_id: str,
+                          window_ms: int, window_source: str, end_ms: int, stop_reason: str,
+                          posterior_pct: int, verdict: str, first_positive_ms: int | None,
+                          person_label: str, evidence_version: str) -> None:
+        """One watched submit (see DatabaseManager.log_outcome_watch)."""
+
+    def outcome_arrivals(self) -> list[int]:
+        """Arrival times of submits known to have gone through; [] when the
+        store keeps none (the window then stays at its fallback)."""
+        return []
+
     def record_attempt_outcome(
         self, job_url: str, job_key: str, outcome: str, attempt_id: str
     ) -> None:

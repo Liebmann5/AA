@@ -420,7 +420,8 @@
     "summary_end": "Check the browser window, then choose “submit” or “skip”.",
     "needs_person": "AA is set to send applications without asking, but this one has things you asked to see first, or that the page says must be done first. Choose “submit” to send it, or “skip” to leave it.",
     "summary_pending": "Answers you asked to check before sending: {items}.",
-    "summary_external": "The page says these must be done first: {items}. AA never opens them or takes tests for you."
+    "summary_external": "The page says these must be done first: {items}. AA never opens them or takes tests for you.",
+    "new_required": "The {title} application at {company} changed while you were checking it: it now also asks {items}, and these are still empty. Answer them in the browser window, then choose “done”, or choose “skip” to leave this application. Nothing has been sent."
   },
   "options": {
     "done": "Done",

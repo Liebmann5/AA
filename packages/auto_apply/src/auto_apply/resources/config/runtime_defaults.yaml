@@ -232,11 +232,14 @@ applications:
   #! Phase 0: when the step engine fails to build, the old form filler
   #! (which skips the pre-write review) runs only if this is true.
   legacy_fallback: false
-  #! Phase 0 day-one record: after a submit click, how often AA looks at the
-  #! page (ms) and for how long at most (s), noting when each outcome channel
-  #! first fires. The verdict is still made from the final read.
+  #! After a submit click AA watches the page for the outcome (Phase 1,
+  #! AA_ENGINE_MATH.md §6): how often it looks (ms); the watch window (s) it
+  #! uses until 59 submissions with a known arrival time measure one; and the
+  #! longest window it will ever use (s). It stops early once the evidence
+  #! is decisive or the form shows an error.
   outcome_poll_ms: 500
   outcome_watch_s: 15.0
+  outcome_watch_max_s: 60.0
 
   # ── The application step engine (read, decide, act, verify, advance) ──
   # "steps": the step engine fills every step of the form (default).

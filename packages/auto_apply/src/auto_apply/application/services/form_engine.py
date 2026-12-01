@@ -147,6 +147,9 @@ from auto_apply.domain.services.comparators import (
     KIND_IDENTITY,
     KIND_TEXT_LONG,
 )
+from auto_apply.domain.applications.form_purpose import is_application_entry
+from auto_apply.domain.services.outcome_evidence import CONFIRMATION
+from auto_apply.domain.services.page_signature import signature_of
 from auto_apply.domain.services.submit_token import ControlIdentity, SubmitAuthorization
 from auto_apply.domain.ports.text_generation_port import TextGenerationPort
 
@@ -163,6 +166,10 @@ MAX_STEPS = "MAX_STEPS"
 #: The page is a test (a timer, a code editor): AA never takes tests for the
 #: person, and no one could be asked to take it (docs/adr/026).
 ASSESSMENT = "ASSESSMENT"
+#: A click AA made to move the form on landed on a confirmation, or the form
+#: went away: the site may have taken the application (EDGE_CASES N33). The
+#: run stops; the workflow records it as a possible submission.
+POSSIBLE_SUBMIT = "POSSIBLE_SUBMIT"
 
 #: Last-resort bound on readings while waiting for a form to settle.
 _QUIET_MAX_READS = 400
@@ -320,6 +327,9 @@ class FormRunResult:
     unanswered: tuple[str, ...] = ()
     #: Assessments and other forms the application sends the person to.
     external_steps: tuple[ExternalStep, ...] = ()
+    #: POSSIBLE_SUBMIT only: the evidence groups that first appeared after
+    #: the click, with their times in ms (``outcome_evidence``).
+    dispatch_evidence: tuple[tuple[str, int], ...] = ()
 
     def pending_reviews(self) -> list[str]:
         """Answers the person must still see before the application is sent."""
@@ -467,6 +477,17 @@ class FormRunContext:
     #: per validation message the page shows. Never receives a value.
     on_review: Callable[[ReviewEvent], None] | None = None
     on_validation: Callable[[ValidationEvent], None] | None = None
+    #: Starts watching the page before a click and returns a function that
+    #: reports which evidence groups (``outcome_evidence``) first appeared
+    #: since, with their times. Used after every click that moves the form
+    #: on, so a "Next" that sends the application is noticed (N33). None:
+    #: only the form's own disappearance is noticed.
+    watch_action: Callable[[], Callable[[], Mapping[str, int]]] | None = None
+    #: The page was reached without any apply control (the route found none
+    #: and is trying the page as it is): its form counts as the application
+    #: only if it asks who the applicant is (``form_purpose``). A page reached
+    #: through an apply control may open with screening questions instead.
+    entry_requires_identity: bool = False
 
 
 class GeneratedAnswerSource:
@@ -541,6 +562,8 @@ class FormStepEngine:
         self._clock = clock
         self._actuator = ControlActuator(page, tool, self._settings.actuator, wait_ready)
         self._last_described = ""
+        #: Evidence groups that first appeared after the last advance click.
+        self._advance_evidence: dict[str, int] = {}
         #: What this run wrote and verified, per question: (comparator kind,
         #: the read-back). In memory for one run only — never logged, never
         #: persisted; the submit token's values digest binds it (P0-4).
@@ -566,6 +589,26 @@ class FormStepEngine:
         return replace(result, external_steps=tuple(externals))
 
     # -- what the submit token binds (P0-4) ------------------------------
+    def read_step(self) -> FormStep | None:
+        """Read the page as the engine reads it (reader plus language layer).
+        None when it cannot be read. The route and the pre-submit re-check
+        use this, so "is this the form?" has one answer."""
+        return self._read()
+
+    def missing_required(self, step: FormStep, keys: Sequence[str]) -> list[str]:
+        """Labels of the questions among ``keys`` that are required, visible
+        and still empty on the page now. Never a value."""
+        wanted = set(keys)
+        states = self._states(step)
+        out: list[str] = []
+        for q in step.questions:
+            if q.key not in wanted or not q.is_required:
+                continue
+            st = states.get(q.key, _ABSENT)
+            if st.present and st.visible and not st.filled:
+                out.append((q.label or q.field_type or q.key)[:100])
+        return out
+
     def written_values(self) -> list[tuple[str, str, str]]:
         """``(question key, comparator kind, value)`` for every answer this
         run wrote and verified. For the token digest only: never logged."""
@@ -642,6 +685,16 @@ class FormStepEngine:
                                          final_step=step, steps=tuple(records))
                 step = step2
                 continue
+            if ctx.entry_requires_identity and not records and not review_page \
+                    and not is_application_entry(step):
+                # No apply control led here, so the page has to show it is
+                # the application: its form must ask who the applicant is
+                # (name, email, phone, résumé). A site search or a filter
+                # panel never does (``form_purpose``).
+                return FormRunResult(NO_FORM, "the form on this page does not ask who you "
+                                     "are (no name, email, phone or résumé question), so it "
+                                     "is not an application form", final_step=step,
+                                     steps=tuple(records))
             visible_fp = self._visible_fingerprint(step)
             seen[visible_fp] += 1
             if seen[visible_fp] > 2:
@@ -741,6 +794,20 @@ class FormStepEngine:
                 return FormRunResult(BLOCKED, "the step did not advance; the page reported "
                                      "problems AA could not resolve", final_step=new_step,
                                      steps=tuple(records), unanswered=labels)
+            fired = dict(self._advance_evidence)
+            if CONFIRMATION in fired or self._form_went_away(new_step):
+                # A click that moved the form on landed on a confirmation, or
+                # the form is gone: the site may have taken the application.
+                # Stop here; nothing more is filled (N33).
+                what = ("a confirmation appeared" if CONFIRMATION in fired
+                        else "the form went away")
+                return FormRunResult(
+                    POSSIBLE_SUBMIT,
+                    f"{what} after AA clicked \u201c{nxt.text[:40]}\u201d; the site may "
+                    "have taken the application",
+                    final_step=new_step, steps=tuple(records),
+                    dispatch_evidence=tuple(sorted(fired.items())),
+                )
             step = new_step
         return FormRunResult(MAX_STEPS, f"more than {self._settings.max_steps} steps",
                              final_step=step, steps=tuple(records))
@@ -822,9 +889,12 @@ class FormStepEngine:
         return out
 
     def _visible_fingerprint(self, step: FormStep) -> str:
+        """The step's structure signature over the questions visible now
+        (``page_signature``: the one page signature every engine uses)."""
         states = self._states(step)
-        keys = sorted(q.key for q in step.questions if states.get(q.key, _ABSENT).visible)
-        return step.url.split("#", 1)[0] + "|" + "|".join(keys) + "|" + step.step_label
+        visible = [q.key for q in step.questions if states.get(q.key, _ABSENT).visible]
+        return signature_of(step.url, step.purpose, step.questions, step.step_label,
+                            visible=visible).structure_digest()
 
     def _has_visible_password(self, step: FormStep) -> bool:
         pw = [q for q in step.questions if q.kind == QuestionKind.PASSWORD]
@@ -1547,6 +1617,7 @@ class FormStepEngine:
         before_fp = self._visible_fingerprint(step)
         before_url = step.url.split("#", 1)[0]
         seen: list[str] = []
+        self._advance_evidence = {}
         for attempt in range(2):
             authorize = None
             if confirmed and ctx.authorize_dispatch is not None:
@@ -1554,12 +1625,14 @@ class FormStepEngine:
                 authorize = (lambda identity, _fp=fp:  # noqa: E731
                              ctx.authorize_dispatch(identity, _fp)
                              if ctx.authorize_dispatch is not None else None)
+            watch = self._start_watch(ctx)
             ok, _detail = self._actuator.click_button(button, confirmed=confirmed,
                                                       authorize=authorize)
             if ok is False:
                 return False, self._read(), tuple(seen), NOT_CLICKED
             click = CLICKED if ok else CLICK_UNCERTAIN
             self._settle(self._settings.advance_settle_s)
+            self._advance_evidence = self._collect_watch(watch)
             new = self._read()
             if new is None:
                 return False, None, tuple(seen), click
@@ -1585,6 +1658,26 @@ class FormStepEngine:
             button = self._same_button(new, button) or button
         return False, step, tuple(seen), CLICKED
 
+    @staticmethod
+    def _start_watch(ctx: FormRunContext) -> Callable[[], Mapping[str, int]] | None:
+        if ctx.watch_action is None:
+            return None
+        try:
+            return ctx.watch_action()
+        except Exception as exc:
+            logger.debug("form engine: page watch failed to start: %s", type(exc).__name__)
+            return None
+
+    @staticmethod
+    def _collect_watch(watch: Callable[[], Mapping[str, int]] | None) -> dict[str, int]:
+        if watch is None:
+            return {}
+        try:
+            return {str(k): int(v) for k, v in dict(watch()).items()}
+        except Exception as exc:
+            logger.debug("form engine: page watch failed: %s", type(exc).__name__)
+            return {}
+
     def _errors(self, step: FormStep, *, ctx: FormRunContext | None = None,
                 index: int = -1) -> list[str]:
         states = self._states(step)
@@ -1603,6 +1696,12 @@ class FormStepEngine:
                         logger.debug("form engine: validation log failed: %s",
                                      type(exc).__name__)
         return out
+
+    @staticmethod
+    def _form_went_away(step: FormStep) -> bool:
+        """After a click that moved the form on: no form, and not a review
+        or sign-in page (those are steps of their own)."""
+        return not step.has_form and step.purpose not in ("review", "login")
 
     @staticmethod
     def _same_button(step: FormStep, button: FormButton) -> FormButton | None:

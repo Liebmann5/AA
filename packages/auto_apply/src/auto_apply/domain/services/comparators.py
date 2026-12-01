@@ -69,7 +69,7 @@ __all__ = [
     "Tri", "CmpResult",
     "cmp_identity", "cmp_digits", "cmp_email", "cmp_date_iso",
     "cmp_choice", "cmp_file", "cmp_text_long",
-    "canonical_value", "digest_canonical",
+    "canonical_value", "digest_canonical", "fold_text",
 ]
 
 #: Magic prefix of the one-use submit token's digest (AA_ENGINE_MATH §3).
@@ -131,6 +131,13 @@ def _fold_text(value: Any) -> str:
     s = unicodedata.normalize("NFC", str(value))
     s = "".join(ch for ch in s if unicodedata.category(ch) != "Cf")
     return _WS.sub(" ", s.lower()).strip()
+
+
+def fold_text(value: Any) -> str:
+    """The canonical text form (NFC, format characters removed, lower case,
+    whitespace collapsed): the token's and the page signature's one normal
+    form for words, so the two can never disagree on what "the same" is."""
+    return _fold_text(value)
 
 
 def _digits_of(text: str) -> str:

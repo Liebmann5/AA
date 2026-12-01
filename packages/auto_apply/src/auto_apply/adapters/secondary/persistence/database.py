@@ -288,6 +288,29 @@ class DatabaseManager(WorkQueuePort):
                     created_at       TEXT NOT NULL
                 )
             """)
+            # One row per watched submit (Phase 1, AA_ENGINE_MATH.md §6): how
+            # long AA watched and why it stopped — so an attempt where nothing
+            # fired is on record too — the model's verdict, the first positive
+            # arrival, and the person's own reading when they gave one.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS outcome_watch_log (
+                    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+                    schema_version    INTEGER NOT NULL,
+                    session_id        TEXT,
+                    attempt_id        TEXT,
+                    journal_id        TEXT,
+                    window_ms         INTEGER,
+                    window_source     TEXT,
+                    end_ms            INTEGER,
+                    stop_reason       TEXT,
+                    posterior_pct     INTEGER,
+                    verdict           TEXT,
+                    first_positive_ms INTEGER,
+                    person_label      TEXT,
+                    evidence_version  TEXT,
+                    created_at        TEXT NOT NULL
+                )
+            """)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS validation_event_log (
                     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -799,6 +822,41 @@ class DatabaseManager(WorkQueuePort):
                 (DAY_ONE_SCHEMA_VERSION, attempt_id, channel[:40], int(first_firing_ms),
                  datetime.now(timezone.utc).isoformat()),
             )
+
+    def log_outcome_watch(self, *, session_id: str, attempt_id: str, journal_id: str,
+                          window_ms: int, window_source: str, end_ms: int, stop_reason: str,
+                          posterior_pct: int, verdict: str, first_positive_ms: int | None,
+                          person_label: str, evidence_version: str) -> None:
+        """One watched submit (see the outcome_watch_log table). No page text."""
+        with self.get_connection() as conn:
+            conn.execute(
+                """INSERT INTO outcome_watch_log
+                   (schema_version, session_id, attempt_id, journal_id, window_ms,
+                    window_source, end_ms, stop_reason, posterior_pct, verdict,
+                    first_positive_ms, person_label, evidence_version, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (DAY_ONE_SCHEMA_VERSION, session_id, attempt_id, journal_id[:64],
+                 int(window_ms), window_source[:20], int(end_ms), stop_reason[:20],
+                 int(posterior_pct), verdict[:30],
+                 None if first_positive_ms is None else int(first_positive_ms),
+                 person_label[:20], evidence_version[:60],
+                 datetime.now(timezone.utc).isoformat()),
+            )
+
+    def outcome_arrivals(self) -> list[int]:
+        """First-positive arrival times (ms) of watched submits known to have
+        gone through: the model said SUBMITTED (two independent signs), or
+        the person said it arrived — and the person saying it did not
+        arrive always wins. The measured watch window is learned from these
+        (``outcome_evidence.watch_window_ms``)."""
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                """SELECT first_positive_ms FROM outcome_watch_log
+                   WHERE first_positive_ms IS NOT NULL
+                     AND COALESCE(person_label, '') != 'not_arrived'
+                     AND (verdict = 'SUBMITTED' OR person_label = 'arrived')"""
+            ).fetchall()
+        return [int(r[0]) for r in rows]
 
     def log_validation_event(self, *, attempt_id: str, question_key: str,
                              page_index: int, message_present: bool) -> None:

@@ -198,6 +198,7 @@ _RUNTIME_DEFAULTS_FALLBACK: dict[str, Any] = {
         "legacy_fallback": False,
         "outcome_poll_ms": 500,
         "outcome_watch_s": 15.0,
+        "outcome_watch_max_s": 60.0,
         "form_engine": "steps",
         "assist_mode": "auto",
         "assist_timeout_s": 900,

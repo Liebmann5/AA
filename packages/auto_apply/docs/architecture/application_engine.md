@@ -532,14 +532,27 @@ confirmation page to load and then:
 4.  **Records the outcome** — the job is marked as `APPLIED` or `FAILED` in
     the persistent database, ensuring it is never double‑applied.
 
-The outcome ladder: a confirmation phrase or confirmation address is
-`SUBMITTED`; otherwise, a page that moved off the form's own address (host
-and path, compared with the address at the moment of the click) is
-`PROBABLY_SUBMITTED`; otherwise `AMBIGUOUS`. The first live run
-(2026-11-26) compared against `job.url` instead, which for jobs found
-through a search engine is a redirect link: every click read as "probably
-submitted". One INFO line records what was seen after the click (hosts and
-paths only, the page kind, any confirmation phrase), and one INFO line per
+The outcome (Phase 1, AA_ENGINE_MATH.md §6; `domain/services/outcome_evidence.py`).
+The page's signs are read once before the click, and only signs that
+arrive after it count. They fall into three groups: *confirmation* (a
+confirmation phrase, in English or one of the unreviewed es/de/fr/it/pt/nl
+tables, or a success page), *departure* (the address left the form's own
+host and path, a confirmation address, or the form gone) and *rejection*
+(a field marked invalid, or an alert with text, while the form is still
+there). Pessimistic priors turn them into a probability: one group alone
+reaches `PROBABLY_SUBMITTED` at most, confirmation and departure together
+reach `SUBMITTED`, and rejection vetoes either (`AMBIGUOUS`). The watch
+ends when the outcome is decisive or the window runs out, never because
+the page went quiet (it used to stop at the first quiet reading, about
+three seconds in on 2026-11-30). The window is `outcome_watch_s` (15 s)
+until 59 attempts known to have arrived are on record, then the largest
+of their arrival times, capped at `outcome_watch_max_s`. Every watch is
+written to `outcome_watch_log` with its window, stop reason and verdict.
+The first live run (2026-11-26) compared addresses against `job.url`,
+which for jobs found through a search engine is a redirect link; the
+comparison is with the address at the moment of the click. One INFO line
+records what was seen after the click (hosts and paths only, the
+evidence, P(sent), the window and the stop reason), and one INFO line per
 form page records what the engine read (question words, kinds,
 requiredness, options, buttons; never a value), so a live run can be judged
 from its log (`describe_step`, `tests/workflows/test_submission_verdict.py`).

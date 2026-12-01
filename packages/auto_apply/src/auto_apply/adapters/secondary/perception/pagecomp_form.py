@@ -36,7 +36,6 @@ list, or False, per the port's contract.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 from collections.abc import Callable, Sequence
@@ -56,6 +55,7 @@ from auto_apply.domain.applications.form_model import (
 )
 from auto_apply.domain.applications.option_matching import is_placeholder, normalize
 from auto_apply.domain.ports.browser_port import ElementInterface
+from auto_apply.domain.services.page_signature import signature_of
 
 logger = logging.getLogger(__name__)
 
@@ -1138,12 +1138,10 @@ def _declared_lang(doc: Any, node: int) -> str:
 
 
 def _fp(url: str, keys: tuple[str, ...], step_label: str) -> str:
-    h = hashlib.sha256()
-    h.update((url.split("#", 1)[0]).encode("utf-8", "surrogatepass"))
-    for k in sorted(keys):
-        h.update(b"\x00" + k.encode("utf-8", "surrogatepass"))
-    h.update(b"\x01" + step_label.encode("utf-8", "surrogatepass"))
-    return h.hexdigest()[:20]
+    """The step's fingerprint: the one page signature's structure digest
+    (``domain/services/page_signature``) over its address, question keys and
+    step label."""
+    return signature_of(url, "", keys, step_label).structure_digest()
 
 
 __all__ = ["PagecompFormPage"]

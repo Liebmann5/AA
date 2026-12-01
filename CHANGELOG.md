@@ -22,6 +22,22 @@ from its first tag onward.
 
 ### Added
 
+- **Application engine Phase 1: knowing where it is and whether it worked.**
+  One page signature (`domain/services/page_signature.py`, AA_ENGINE_MATH §9)
+  replaces the three separate "did the page change" tests. The outcome after
+  Submit is the §6 first-arrival model (`domain/services/outcome_evidence.py`):
+  only signs that arrive after the click count, pessimistic priors decide the
+  verdict, an error on the form vetoes, and the watch never stops because the
+  page went quiet; every watch is logged (`outcome_watch_log`) and the window
+  switches from the 15 s fallback to a measured one after 59 known arrivals.
+  A "Next" that lands on a confirmation or loses the form is journalled and
+  recorded like a submission (`POSSIBLE_SUBMIT`), so AA never applies twice.
+  A required question that appears after the review is asked about before
+  the journal is armed. The route asks the form reader whether a page is the
+  application, and a page reached with no apply control must ask who the
+  applicant is. "I'm interested" is apply intent. Confirmation phrases for
+  es, de, fr, it, pt and nl, marked unreviewed.
+
 - **Automated search gains its surfaces: platform choice, a plan preview and
   an honest outcome report.** Both wizards now ask which hiring platforms to
   target for the session (only measured or vendor-verified platforms are
@@ -136,6 +152,12 @@ from its first tag onward.
   nothing; when enabled, mining uses the navigating careers-page scraper.
 
 ### Fixed
+
+- **The log filter scrubs each record once and spares posting ids.** The one
+  filter sits on two handlers, and its second pass re-read its own
+  placeholders ("[PHONE [VALUE REDACTED]"); a ten-digit id in an address
+  (`/jobs/5494567008`) was redacted as a phone, so the run log could not say
+  which posting was which.
 
 - **The builder no longer drops anything silently.** A location a surface
   cannot carry (Google, Bing, DuckDuckGo, LinkedIn) now produces a

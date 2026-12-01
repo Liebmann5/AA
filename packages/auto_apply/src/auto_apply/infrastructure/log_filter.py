@@ -27,8 +27,12 @@ _PHONE_PATTERN = re.compile(
     # (?<!\w) / (?!\w) — NOT \b. A letter-to-digit transition is not a word
     # boundary (both are \w), so \b would still match a 10-digit run inside
     # a 32-char hex task ID. The lookarounds are what actually protect IDs.
+    # Not after "/" either: a ten-digit run in an address path is a posting
+    # or record id (".../jobs/5494567008"), never a phone number, and
+    # redacting it made a live run's log unable to say which posting was
+    # which. A phone in a query value ("?tel=…") is still redacted.
     r"""
-    (?<!\w)(?:\+?1[\s\-.]?)?               # Optional country code
+    (?<![\w/])(?:\+?1[\s\-.]?)?            # Optional country code
     (?:\(?\d{3}\)?[\s\-.]?)         # Area code
     \d{3}[\s\-.]?\d{4}(?!\w)             # Local number
     """,
@@ -44,7 +48,7 @@ _FIELD_VALUE_PATTERN = re.compile(
             address|street|salary.expect|cover.letter)\b
     )
     (?P<sep>[\s→:=|]+)
-    (?P<value>[^\s|→\n]{3,80})   # The value that follows the label
+    (?P<value>(?!\[|REDACTED\])[^\s|→\n]{3,80})   # The value; never a placeholder
     """,
     re.IGNORECASE | re.VERBOSE,
 )
@@ -87,6 +91,11 @@ class PIIRedactingFilter(logging.Filter):
 
         Always returns True (never drops messages — only scrubs them).
         """
+        # One filter instance sits on several handlers (console and file);
+        # scrubbing an already scrubbed record turned "[PHONE REDACTED]" into
+        # "[PHONE [VALUE REDACTED]". A record is scrubbed once.
+        if getattr(record, "_aa_pii_scrubbed", False):
+            return True
         try:
             # Render the full message first so we can scrub it as one string
             original_msg = record.getMessage()
@@ -96,6 +105,7 @@ class PIIRedactingFilter(logging.Filter):
                 # Replace msg with the pre-rendered scrubbed version
                 record.msg = scrubbed
                 record.args = ()  # Already rendered — clear args to avoid double-format
+            record._aa_pii_scrubbed = True
 
         except Exception:
             pass  # Never let a filter crash the logging system

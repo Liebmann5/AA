@@ -282,6 +282,26 @@ def _matched(text: str, phrases: tuple[str, ...]) -> list[str]:
     return [phrase for phrase in phrases if phrase in text]
 
 
+def confirmation_evidence(*, url: str, html: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The confirmation phrases in the page's visible text and the
+    confirmation markers in its address, whatever else the page holds.
+
+    The verdict below checks a form first, so a single-page application
+    that leaves its form in the markup after a submit never reads as a
+    confirmation there. The outcome evidence (``outcome_evidence``) asks
+    this question separately, through this one function, so the phrase
+    table and its matching stay in one place. Pure; never raises.
+    """
+    try:
+        text = visible_page_text(html or "")
+    except Exception:
+        text = ""
+    url_l = (url or "").lower()
+    phrases = tuple(_matched(text, _CONFIRMATION_TEXT_PHRASES))
+    markers = tuple(marker for marker in CONFIRMATION_URL_MARKERS if marker in url_l)
+    return phrases, markers
+
+
 def is_challenge_frame(url: str) -> bool:
     """Is this frame address a challenge widget (never "the application")?
 

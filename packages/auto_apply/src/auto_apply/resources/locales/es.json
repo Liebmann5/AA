@@ -376,7 +376,8 @@
     "summary_end": "Revisa la ventana del navegador y luego elige “enviar” u “omitir”.",
     "needs_person": "AA está configurado para enviar solicitudes sin preguntar, pero esta tiene cosas que pediste ver antes, o que la página dice que deben hacerse primero. Elige “submit” para enviarla o “skip” para dejarla.",
     "summary_pending": "Respuestas que pediste revisar antes de enviar: {items}.",
-    "summary_external": "La página dice que antes hay que hacer esto: {items}. AA nunca lo abre ni hace pruebas por ti."
+    "summary_external": "La página dice que antes hay que hacer esto: {items}. AA nunca lo abre ni hace pruebas por ti.",
+    "new_required": "La solicitud de {title} en {company} cambió mientras la revisabas: ahora también pregunta {items}, y siguen vacías. Respóndelas en la ventana del navegador y luego elige “listo”, u “omitir” para dejar esta solicitud. No se ha enviado nada."
   },
   "options": {
     "done": "Listo",
