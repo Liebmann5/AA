@@ -1,8 +1,8 @@
 ---
 title: "ADR-025: Application Forms in Any Language — Structure, Words, the Person"
 status: needs-review
-last_verified: 2026-11-21
-verified_against: "domain/applications/form_lexicon.py, domain/applications/form_language.py, domain/applications/form_localization.py, domain/applications/option_matching.py, domain/applications/answers.py, application/services/form_engine.py, adapters/secondary/perception/pagecomp_form.py; tests/domain/test_form_lexicon.py, test_form_language.py, test_form_localization.py, tests/integration/test_form_engine_browsers.py::test_a_german_two_step_form (Playwright and Selenium, local fixtures only)"
+last_verified: 2026-12-01
+verified_against: "domain/language/lexicon.py, domain/language/matching.py, domain/applications/form_localization.py, domain/applications/option_matching.py, domain/applications/answers.py, application/services/form_engine.py, adapters/secondary/perception/pagecomp_form.py; tests/domain/test_form_lexicon.py, test_form_language.py, test_form_localization.py, tests/integration/test_form_engine_browsers.py::test_a_german_two_step_form (Playwright and Selenium, local fixtures only)"
 audience: contributors
 ---
 
@@ -45,7 +45,7 @@ person. The design follows from that asymmetry.
    uses structure first; the adapter now also reports the declared `lang`, the
    `aria-current="step"` position, and short visible texts holding exactly two
    numbers (any digits) for the language layer to read.
-2. **Words, as data** (`form_lexicon.py`, read by `form_language.py`).
+2. **Words, as data** (`domain/language/lexicon.py`, read by `domain/language/matching.py`).
 3. **The person.** What neither settles is asked — in AA's window, with the
    form's own words shown as written. **AA never translates a question it is
    going to answer.**
@@ -113,7 +113,7 @@ negation ("kein") is German. Otherwise the person answers it.
 
 ### 4. Folding and matching
 
-Text is compared after `form_language.fold`: NFKC (full-width forms,
+Text is compared after `domain/language/matching.py`'s `fold`: NFKC (full-width forms,
 ligatures), case-folded (`ß` → `ss`, Turkish `İ` → `i`), accents removed from
 Latin, Greek, Arabic and Hebrew letters, Russian `ё` read as `е`,
 bidirectional and zero-width controls dropped, punctuation read as a space.
@@ -147,7 +147,7 @@ English is the baseline AA was built and tested on. German, French, Spanish,
 Italian, Portuguese, Dutch, Polish, Swedish, Danish, Norwegian (Bokmål),
 Finnish, Czech, Turkish, Russian, Ukrainian, Japanese, Chinese, Korean,
 Arabic, Hebrew, Hindi, Indonesian and Vietnamese have word lists written from
-standard vocabulary and marked **unreviewed** in `form_lexicon.REVIEW` until a
+standard vocabulary and marked **unreviewed** in `domain/language/lexicon.py`'s `REVIEW` until a
 native speaker reviews them. Languages with no word list (Greek, Thai, and
 most of the world's languages) are read by structure, and everything else is
 asked.

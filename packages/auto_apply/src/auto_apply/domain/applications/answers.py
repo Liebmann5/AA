@@ -31,7 +31,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from auto_apply.domain.applications.form_language import says, which
+from auto_apply.domain.language.matching import says, which
 from auto_apply.domain.applications.form_model import FormQuestion, QuestionKind
 from auto_apply.domain.applications.option_matching import (
     COUNTRY_FAMILIES,
@@ -113,7 +113,7 @@ def is_protected(q: FormQuestion) -> bool:
 
     Holds whatever the perception classified: the reader's ``sensitive``
     flag, the canonical type, or the question's own words — its label and
-    description, in **any** language (``form_lexicon`` class ``protected``:
+    description, in **any** language (``domain.language.lexicon`` class ``protected``:
     work authorisation and visas, nationality, sex and gender, pronouns,
     race and ethnicity, veteran status, disability and accommodation
     requests, age and birth date, criminal history, religion, marital and

@@ -398,7 +398,7 @@ return h;
 #: would always say "Step 1 of 3"). Two sources, neither needing a word of any
 #: language here: ``aria-current="step"`` (its place among its visible
 #: siblings), and short visible texts holding exactly two numbers in any
-#: digits — the language layer (``form_language.step_position``) decides which
+#: digits — the language layer (``domain.language.matching.step_position``) decides which
 #: of them is an indicator ("Schritt 2 von 4", "第2步，共4步").
 _STEP_JS = _HELPERS + r"""
 var out = {texts: [], now: 0, total: 0}, seen = {};

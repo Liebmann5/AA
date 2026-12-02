@@ -123,7 +123,7 @@ from auto_apply.domain.applications.fill_policy import (
     FillSettings,
     decide,
 )
-from auto_apply.domain.applications.form_language import best_class, primary_tag, says
+from auto_apply.domain.language.matching import best_class, primary_tag, says
 from auto_apply.domain.applications.form_localization import localize_step
 from auto_apply.domain.applications.form_model import (
     FILL,

@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from auto_apply.domain.applications.form_language import says
+from auto_apply.domain.language.matching import says
 
 #: Requiredness verdicts (pagecomp formread). UNKNOWN is never treated as
 #: optional by the reader; the engine leaves an UNKNOWN field it cannot answer
@@ -39,7 +39,7 @@ def says_submit(text: str) -> bool:
     """Does a control's text say it sends something, in any language?
 
     One rule: the engine's choice of controls and the actuator's refusal
-    both use it (``form_lexicon`` class ``submit``, matched everywhere).
+    both use it (``domain.language.lexicon`` class ``submit``, matched everywhere).
     """
     return says(text, "submit")
 
@@ -260,7 +260,7 @@ class FormStep:
     read_notes: tuple[str, ...] = ()
     #: The ``lang`` the page declares for the form ("" when it declares none).
     language: str = ""
-    #: The candidate languages AA matched words in (``form_language.resolve``).
+    #: The candidate languages AA matched words in (``domain.language.matching.resolve``).
     locales: tuple[str, ...] = ()
     #: Per language, how many of its own words the step showed.
     language_evidence: tuple[tuple[str, int], ...] = ()

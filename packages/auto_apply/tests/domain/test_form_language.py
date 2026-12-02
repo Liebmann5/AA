@@ -1,4 +1,4 @@
-"""Pins for reading application forms in any language (``form_language.py``)."""
+"""Pins for reading application forms in any language (``domain/language/matching.py``)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from auto_apply.domain.applications.form_language import (
+from auto_apply.domain.language.matching import (
     field_type_of,
     fold,
     is_decline,
@@ -192,7 +192,7 @@ def test_a_word_two_candidates_share_is_attributed_the_same_on_every_run() -> No
     """Research evidence must not depend on PYTHONHASHSEED: "Continuar" is
     Spanish and Portuguese, and the declared Spanish wins on every run.
     (Before: a frozenset made it "es" on 4 of 10 seeds and "pt" on 6.)"""
-    code = ("from auto_apply.domain.applications.form_language import resolve, which\n"
+    code = ("from auto_apply.domain.language.matching import resolve, which\n"
             "c = resolve('es', ['Continuar', 'Nome completo', 'Telefone celular',"
             " 'Endereço de e-mail'])\n"
             "print(c.locales, which('Continuar', 'next', c.locales))")

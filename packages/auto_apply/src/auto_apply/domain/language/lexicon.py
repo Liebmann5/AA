@@ -1,9 +1,9 @@
 """The words of application forms, by language. Data only — a translator can extend it.
 
-This is the one home of the language knowledge the application engine
-decides with (button roles, the submit rule, field types, yes/no answers,
+This is the one home of the shared language knowledge AA decides with
+(button roles, the submit rule, field types, yes/no answers,
 placeholders, required/optional markers, step indicators, and the topics
-only the person may answer). ``form_language.py`` holds the matching logic;
+only the person may answer). ``domain/language/matching.py`` holds the matching logic;
 this module holds no logic at all.
 
 **How the classes are used.** Each class is either a *safety* class or a
@@ -18,7 +18,7 @@ this module holds no logic at all.
 * Permissive classes let AA act on its own when they match: a "Next" it may
   click, a field type it may fill from the profile, an "optional" it may
   leave, a step indicator that shows more steps follow. They are matched
-  only in the page's candidate languages (``form_language.resolve``): what
+  only in the page's candidate languages (``domain.language.matching.resolve``): what
   the page declares, what its own words show, and English.
 
 Safety: ``submit``, ``not_submit``, ``back``, ``protected``,
@@ -36,7 +36,7 @@ Permissive: ``next``, ``review``, ``optional``, ``step``,
 ``step_connector``, and every ``field.<type>``.
 
 **Term syntax.** A class value is one string of terms separated by ``|``.
-Terms are compared after ``form_language.fold`` (Unicode NFKC, case-folded,
+Terms are compared after ``domain.language.matching.fold`` (Unicode NFKC, case-folded,
 accents removed from Latin, Greek, Arabic and Hebrew letters, punctuation
 read as a space), so write words the way a person writes them:
 

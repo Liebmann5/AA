@@ -1,15 +1,15 @@
 ---
 title: Adding or Reviewing a Form Language
 status: needs-review
-last_verified: 2026-11-21
-verified_against: "domain/applications/form_lexicon.py, domain/applications/form_language.py, tests/domain/test_form_lexicon.py, resources/locales/"
+last_verified: 2026-12-01
+verified_against: "domain/language/lexicon.py, domain/language/matching.py, tests/domain/test_form_lexicon.py, resources/locales/"
 audience: contributors
 ---
 
 # Adding or Reviewing a Form Language
 
-AA reads application forms through one data file of words,
-`src/auto_apply/domain/applications/form_lexicon.py`
+AA reads application forms and shared language cues through one data file of words,
+`src/auto_apply/domain/language/lexicon.py`
 ([ADR-025](../adr/025_forms_in_any_language.md)). Adding a language, or
 reviewing one, means editing that file. No code changes.
 
@@ -17,7 +17,7 @@ There are two separate kinds of language work in AA:
 
 | You want AA to… | Edit |
 |---|---|
-| read forms written in a language | `domain/applications/form_lexicon.py` |
+| read forms written in a language | `domain/language/lexicon.py` |
 | speak to the person in a language | `resources/locales/<code>.json` (copy `en.json`) |
 
 ## The one rule that matters
@@ -32,7 +32,7 @@ Each class is **safety** or **permissive**:
   leave it out** — a missing word only makes AA ask.
 
 The classes, and which is which, are listed at the top of
-`form_lexicon.py`.
+`domain/language/lexicon.py`.
 
 ## Steps
 

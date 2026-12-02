@@ -2,7 +2,7 @@
 
 The perception reader (pagecomp) types fields and classifies buttons from
 structure first and from a small, mostly English vocabulary second. This
-step adds what AA knows about other languages (``form_lexicon.py``), without
+step adds what AA knows about other languages (``domain/language/lexicon.py``), without
 ever overriding a structural reading:
 
 * **Buttons.** A button the reader left unclassified (``other``) or called
@@ -40,7 +40,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import replace
 
-from auto_apply.domain.applications.form_language import (
+from auto_apply.domain.language.matching import (
     best_class,
     field_type_of,
     fold,

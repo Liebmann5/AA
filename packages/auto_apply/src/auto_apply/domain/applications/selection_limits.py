@@ -5,7 +5,7 @@
 the bound so it never ticks more, or fewer, than the question allows. HTML
 has no standard attribute for a checkbox group's limit, so the words are
 the evidence; digits are read in every language, number words in the
-languages ``form_lexicon.NUMBER_WORDS`` covers.
+languages ``domain.language.lexicon.NUMBER_WORDS`` covers.
 
 Two kinds of words, by what a wrong match would do (ADR-025's rule):
 
@@ -24,8 +24,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from auto_apply.domain.applications.form_language import fold, which
-from auto_apply.domain.applications.form_lexicon import NUMBER_WORDS
+from auto_apply.domain.language.lexicon import NUMBER_WORDS
+from auto_apply.domain.language.matching import fold, which
 
 #: Bounds above this are not selection limits ("10 years", "list 50 items").
 MAX_LIMIT = 20

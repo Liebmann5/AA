@@ -1,6 +1,6 @@
 """Reading application forms in any language. Pure, deterministic, standard library.
 
-The words live in ``form_lexicon.py``; this module decides how they are
+The words live in ``domain/language/lexicon.py``; this module decides how they are
 matched. Three layers, in the order AA trusts them:
 
 1. **Structure first, in every language.** What a form says with markup —
@@ -11,7 +11,7 @@ matched. Three layers, in the order AA trusts them:
 2. **Words, by class** (:func:`says`, :func:`which`, :func:`best_class`).
    Safety classes are matched in every language at once; permissive classes
    only in the page's candidate languages (:class:`LanguageContext`). See
-   ``form_lexicon.py`` for which class is which and why.
+   ``domain/language/lexicon.py`` for which class is which and why.
 3. **The person.** Whatever neither structure nor words settle is asked, in
    AA's own window, with the form's own words shown as they are written —
    AA never translates a question it is going to answer.
@@ -42,7 +42,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 
-from auto_apply.domain.applications.form_lexicon import (
+from auto_apply.domain.language.lexicon import (
     FIELD_TYPES,
     LANGUAGE_ALIASES,
     LEXICON,

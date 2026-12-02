@@ -1,4 +1,4 @@
-"""Pins for the words of application forms (``form_lexicon.py``).
+"""Pins for the shared language vocabulary (``domain/language/lexicon.py``).
 
 The lexicon is data a translator edits; these pins keep it well-formed and
 keep the two properties the engine's safety rests on: no word means yes in
@@ -15,8 +15,7 @@ import pytest
 
 from auto_apply.domain.applications import form_localization
 from auto_apply.domain.applications.answers import PROTECTED_TYPES
-from auto_apply.domain.applications.form_language import fold, says, which
-from auto_apply.domain.applications.form_lexicon import (
+from auto_apply.domain.language.lexicon import (
     FIELD_TYPES,
     LANGUAGE_ALIASES,
     LEXICON,
@@ -26,6 +25,7 @@ from auto_apply.domain.applications.form_lexicon import (
     SAFETY_CLASSES,
     SCRIPT_LANGUAGES,
 )
+from auto_apply.domain.language.matching import fold, says, which
 from pagecomp.tools import forms
 
 _KNOWN = SAFETY_CLASSES | PERMISSIVE_CLASSES | {f"field.{t}" for t in FIELD_TYPES}

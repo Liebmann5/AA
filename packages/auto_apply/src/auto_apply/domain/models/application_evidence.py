@@ -107,10 +107,10 @@ class ApplicationEvidence(BaseModel):
     #: (only the widget's shape) — the form's language coverage.
     question_typing: dict[str, int] = Field(default_factory=dict)
     #: The language the form declares ("" when it declares none) and the
-    #: languages AA matched its words in (form_language.resolve).
+    #: languages AA matched its words in (domain.language.matching.resolve).
     form_language: str = ""
     form_locales: list[str] = Field(default_factory=list)
-    #: The version of the word lists that read the form (form_lexicon).
+    #: The version of the word lists that read the form (domain.language.lexicon).
     lexicon_version: str = ""
     #: Accessibility barriers observed on the form, counted, keyed by the
     #: WCAG 2.2 criterion they bear on (form_barriers). Observations, never a

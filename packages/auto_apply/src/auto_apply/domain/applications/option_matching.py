@@ -19,7 +19,7 @@ option, and the engine asks the person or leaves the question, because
 choosing wrongly is worse than not choosing.
 
 Languages. Yes/no, "prefer not to say" and placeholders are recognised in
-every language AA has words for (``form_language``: a word that would mean
+every language AA has words for (``domain.language.matching``: a word that would mean
 yes in one language and no in another is never used). An option's *value*
 is read too: a form in any language that lists countries or states by ISO
 code (``<option value="DE">Deutschland</option>``) is matched by the code,
@@ -36,7 +36,7 @@ import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from auto_apply.domain.applications import form_language
+from auto_apply.domain.language import matching
 
 _PUNCT = re.compile(r"[^\w\s]+", re.UNICODE)
 _SPACE = re.compile(r"\s+")
@@ -80,13 +80,13 @@ COUNTRY_FAMILIES: tuple[frozenset[str], ...] = (
 def is_decline(text: str) -> bool:
     """A "prefer not to answer" phrase, in any of its usual wordings and
     in any language AA has words for."""
-    return form_language.is_decline(text)
+    return matching.is_decline(text)
 
 
 def pure_polarity(text: str) -> bool | None:
     """True/False when the whole text is a yes or a no word ("Yes", "Nein",
     "はい"), in any language; None for anything longer or neither."""
-    return form_language.polar_word(text)
+    return matching.polar_word(text)
 
 
 def normalize(text: str) -> str:
@@ -103,7 +103,7 @@ def content_tokens(text: str) -> frozenset[str]:
 
 def is_placeholder(label: str) -> bool:
     """An option that stands for "nothing chosen yet", in any language."""
-    return form_language.is_placeholder(label)
+    return matching.is_placeholder(label)
 
 
 def _families(text: str) -> list[frozenset[str]]:
@@ -127,9 +127,9 @@ def polarity(text: str) -> bool | None:
 
     Decided by the leading words, so "Yes, I am authorized to work" is yes,
     "No, I will require sponsorship" is no — and "Ja, ich habe", "Non",
-    "はい" too (``form_language.polarity``).
+    "はい" too (``domain.language.matching.polarity``).
     """
-    return form_language.polarity(text)
+    return matching.polarity(text)
 
 
 @dataclass(frozen=True)

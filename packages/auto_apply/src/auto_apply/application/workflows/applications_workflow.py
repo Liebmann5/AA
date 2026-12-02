@@ -106,7 +106,7 @@ from auto_apply.application.services.form_engine import (
 )
 from auto_apply.domain.applications.answers import AnswerContext
 from auto_apply.domain.applications.form_barriers import barrier_signals
-from auto_apply.domain.applications.form_lexicon import LEXICON_VERSION
+from auto_apply.domain.language.lexicon import LEXICON_VERSION
 from auto_apply.domain.applications.form_model import (
     REQUIRED,
     TRAP,
