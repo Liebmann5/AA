@@ -93,12 +93,12 @@ jobs:
           uv run python -c "import pathlib,sys; out=pathlib.Path('replay_out'); exp=pathlib.Path('tests/fixtures/replay/expected'); bad=[n for n in ('replay.jsonl','manifest.json') if (out/n).read_bytes() != (exp/n).read_bytes()]; print('replay outputs match the committed expected bytes') if not bad else print('MISMATCH: ' + ', '.join(bad)); sys.exit(1 if bad else 0)"
 
       - name: Attest replay.jsonl
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: packages/auto_apply/replay_out/replay.jsonl
 
       - name: Attest manifest.json
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: packages/auto_apply/replay_out/manifest.json
 
@@ -128,7 +128,7 @@ jobs:
         run: uv build --out-dir dist
 
       - name: Attest the sdist and wheel
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: packages/auto_apply/dist/*
 
