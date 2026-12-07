@@ -26,6 +26,16 @@ updates:
     commit-message:
       prefix: "build"
       include: "scope"
+    ignore:
+      # cryptography 49+ publishes no macOS x86_64 wheels, and AA supports
+      # Intel Macs (test_extra_support_matches_uv_lock_wheel_coverage).
+      # Remove when that platform decision changes.
+      - dependency-name: "cryptography"
+        versions: [">=49"]
+      # No AA code imports sentence-transformers yet. Whether the optional
+      # `semantic` extra is wired in or retired is decided with the
+      # text-understanding toolkit; remove this entry then.
+      - dependency-name: "sentence-transformers"
 
   - package-ecosystem: "github-actions"
     directory: "/"
