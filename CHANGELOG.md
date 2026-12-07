@@ -143,6 +143,12 @@ from its first tag onward.
 
 ### Changed
 
+- **Dependency catch-up.** `cryptography` may now resolve up to 48.x (locked
+  48.0.1, from 43.0.3) and `psutil` up to 7.x (locked 7.2.2, from 6.1.1);
+  CI and release workflows move to `actions/checkout@v7` and
+  `astral-sh/setup-uv@v7`. `cryptography` stays below 49 because 49 dropped
+  Intel-Mac wheels, which the wheel-coverage pin requires. Dependabot now
+  ignores `cryptography` 49+ and `sentence-transformers` (no code uses it yet).
 - **Builder correctness.** A domain-restricted Bing search now composes
   against web results, not the jobs vertical; empty parameters (`l=`) are
   no longer emitted; refusal notes say when no link was written.
