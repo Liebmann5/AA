@@ -37,7 +37,8 @@ import logging
 import threading
 import time
 from collections import defaultdict
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import datetime, timezone, tzinfo
 from typing import Any
 from urllib.parse import urlparse
 
@@ -71,6 +72,7 @@ from auto_apply.domain.ports.research_port import (
     ResearchAccounting,
     ResearchSessionPort,
 )
+from auto_apply.domain.vetting.throttling_filter import local_midnight_utc
 
 logger = logging.getLogger(__name__)
 
@@ -369,6 +371,14 @@ class AgentOrchestrator:
         self.task_queue.recover_interrupted_tasks()
 
         self.state_machine.transition_to(AgentState.RUNNING)
+
+        # Log immediate zero-cap / already-reached application ceilings upfront
+        # when this session's execution mode includes applications.
+        session_plan = getattr(self, "session_plan", None)
+        if session_plan is not None and session_plan.execution_mode.includes_application:
+            self._daily_cap_reached()
+            if self._session_cap_reached():
+                self._log_session_cap_reached()
 
         # ── Start the CLI progress display (Wave M), if one was injected ───
         if self._progress is not None:
@@ -743,6 +753,46 @@ class AgentOrchestrator:
             self.context.stats.applications_submitted
             >= self.session_plan.max_applications_per_session
         )
+
+    def _log_session_cap_reached(self) -> None:
+        """Emit the pinned INFO log line when the per-session cap blocks."""
+        logger.info(
+            "Session application limit reached | applied_this_session=%d max_applications_per_session=%d",
+            self.context.stats.applications_submitted,
+            self.session_plan.max_applications_per_session,
+        )
+
+    def _daily_cap_reached(
+        self,
+        *,
+        clock: Callable[[], datetime] | None = None,
+        local_zone: tzinfo | None = None,
+    ) -> bool:
+        """True when the cross-session local-midnight daily limit is reached.
+
+        RESEARCH_AUDIT sessions are exempt on the same basis as
+        ``_session_cap_reached``. Setting ``daily_application_limit = 0`` means
+        zero applications allowed (never unlimited).
+        """
+        if self._get_execution_mode() == SessionExecutionMode.RESEARCH_AUDIT:
+            return False
+        boundary_utc = local_midnight_utc(clock=clock, local_zone=local_zone)
+        limit = self.session_plan.daily_application_limit
+        applied_today = 0
+        db_obj = getattr(self, "db", None)
+        if db_obj is not None and hasattr(db_obj, "count_applications_since"):
+            raw = db_obj.count_applications_since(boundary_utc)
+            if isinstance(raw, int) and not isinstance(raw, bool):
+                applied_today = raw
+        if applied_today >= limit:
+            logger.info(
+                "Daily application limit reached | applied_today=%d daily_application_limit=%d local_midnight_utc=%s",
+                applied_today,
+                limit,
+                boundary_utc.isoformat(),
+            )
+            return True
+        return False
 
     def _handle_discovery(self, task: WorkUnit) -> None:
         """Runs job discovery for a search query and enqueues results.
@@ -1139,10 +1189,8 @@ class AgentOrchestrator:
         - Static (no-browser) mode is safe by construction: the capability
           profile blocks APPLY tasks from being queued without a driver, so
           the buffer is provably empty and the flush never runs there.
-        - Recorded, not fixed here: the scheduler's threshold reads
-          ``applications.batch_threshold`` via _cfg, which never resolves —
-          the YAML knob is top-level ``company_batch_threshold``. That config
-          drift belongs to the red-pin/config stage, not this one.
+        - The scheduler's threshold reads top-level ``company_batch_threshold``
+          from the resolved configuration (default 3).
         """
         remaining = batch_scheduler.flush_all_batches()
         logger.info(
@@ -1166,15 +1214,11 @@ class AgentOrchestrator:
         self.state_machine.transition_to(AgentState.APPLYING)
         workflow = self._get_workflow("ApplicationsWorkflow")
 
-        # ── Session application cap (batch level) ────────────────────────────
-        # Once the session cap is reached, no further batches are applied.
+        # ── Session & daily application caps (batch level) ───────────────────
         if self._session_cap_reached():
-            logger.info(
-                "Session application cap reached (%d/%d) — skipping batch | company=%s",
-                self.context.stats.applications_submitted,
-                self.session_plan.max_applications_per_session,
-                company_key,
-            )
+            self._log_session_cap_reached()
+            return
+        if self._daily_cap_reached():
             return
 
         logger.info(
@@ -1187,15 +1231,13 @@ class AgentOrchestrator:
                 logger.info("Session stopped mid-batch, aborting remaining jobs")
                 break
 
-            # ── Session application cap (per-job) ────────────────────────────
-            # Applications are irreversible; stop the moment the cap is hit,
+            # ── Session & daily application caps (per-job) ───────────────────
+            # Applications are irreversible; stop the moment either cap is hit,
             # even in the middle of a company batch.
             if self._session_cap_reached():
-                logger.info(
-                    "Session application cap reached (%d/%d) — stopping applications",
-                    self.context.stats.applications_submitted,
-                    self.session_plan.max_applications_per_session,
-                )
+                self._log_session_cap_reached()
+                break
+            if self._daily_cap_reached():
                 break
 
             # ── Cross-session deduplication: never re-apply to a known URL ────

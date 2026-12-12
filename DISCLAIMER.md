@@ -4,10 +4,12 @@ Read this before running AutoApply.
 
 ## AA is pre-alpha and unproven
 
-AA has never been tagged, never been released, and has **never successfully
-submitted a job application**. The most recent full live run made 18 attempts
-and produced 0 submissions. It has been run to completion by exactly one person
-on a small number of machines.
+AA has never been tagged and never been released. It has completed **two
+employer-confirmed job application submissions on Workable-hosted forms**
+(confirmation emails received 2026-11-26), following an earlier full live run of
+18 attempts that produced 0 submissions, and has not yet completed a submission
+on any other platform. It has been run to completion by one person on a small
+number of machines.
 
 Treat every capability claim in this repository as provisional until
 [STATUS.md](packages/auto_apply/docs/STATUS.md) marks it verified.

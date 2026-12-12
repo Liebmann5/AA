@@ -442,7 +442,10 @@ class ApplicationsWorkflow:
         self._unidentified_streak: dict[str, int] = {}
 
         # ── Company‑batch scheduler (owned here, called by orchestrator) ──
-        batch_threshold = self._cfg("applications.batch_threshold", 3)
+        if isinstance(self._config, dict) and "company_batch_threshold" in self._config:
+            batch_threshold = self._config["company_batch_threshold"]
+        else:
+            batch_threshold = self._cfg("applications.batch_threshold", 3)
         self.batch_scheduler = CompanyBatchScheduler(
             task_queue=self._task_queue,
             batch_threshold=batch_threshold,

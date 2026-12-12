@@ -85,7 +85,16 @@ class PageActionContext:
         self.readiness: DomReadinessPort | None = readiness
 
         # ── Resolved timing configuration (already low-resource-adjusted) ──
-        self.micro_peak_ms: float = float(cfg.get("micro_timing_peak_ms", 80.0))
+        apps_section = cfg.get("applications")
+        if isinstance(apps_section, dict) and "micro_delay_peak_ms" in apps_section:
+            raw_micro_peak = apps_section["micro_delay_peak_ms"]
+        elif "micro_delay_peak_ms" in cfg:
+            raw_micro_peak = cfg["micro_delay_peak_ms"]
+        elif "micro_timing_peak_ms" in cfg:
+            raw_micro_peak = cfg["micro_timing_peak_ms"]
+        else:
+            raw_micro_peak = 30.0
+        self.micro_peak_ms: float = float(raw_micro_peak)
         self.macro_min_s: float = float(cfg.get("macro_pause_min_s", 1.5))
         self.macro_max_s: float = float(cfg.get("macro_pause_max_s", 4.5))
         self.settle_min_s: float = float(cfg.get("settle_min_s", 0.3))

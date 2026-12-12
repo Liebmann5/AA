@@ -7,7 +7,7 @@ defect being pinned: the limit had no injection path and was computed from the
 profile into an attribute that was never read.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from auto_apply.domain.models.job import Job
@@ -113,11 +113,22 @@ class TestDailyLimitEnforcement:
         assert not passed
 
     def test_window_is_start_of_today_utc(self):
-        # NB: can flake if run exactly across 00:00 UTC — acceptable, rerun.
+        # Local midnight (00:00:00 in the injected zone), converted to UTC.
+        fixed_zone = timezone(timedelta(hours=-5))
+        fixed_now = datetime(2026, 6, 15, 19, 30, 0, tzinfo=timezone.utc)
         repo = _FakeJobRepo(daily_count=0)
-        filt = _make_filter(repo, limit=1)
+        filt = ThrottlingFilter(
+            _profile(),
+            repo,
+            cooldown_days_default=180,
+            daily_application_limit=1,
+            max_applications_per_company=3,
+            clock=lambda: fixed_now,
+            local_zone=fixed_zone,
+        )
         filt.check(_job())
         since = repo.last_since
-        assert since is not None and since.tzinfo is not None
-        assert (since.hour, since.minute, since.second) == (0, 0, 0)
-        assert since.date() == datetime.now(timezone.utc).date()
+        assert since is not None and since.tzinfo is timezone.utc
+        local_wall = since.astimezone(fixed_zone)
+        assert (local_wall.hour, local_wall.minute, local_wall.second) == (0, 0, 0)
+        assert local_wall.date() == fixed_now.astimezone(fixed_zone).date()

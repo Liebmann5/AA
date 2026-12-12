@@ -107,8 +107,9 @@ class JobRepository(JobRepositoryPort):
         the second line of defence.
 
         Args:
-            since: Inclusive window start. Naive datetimes are coerced to
-                UTC; stored timestamps are UTC ISO strings.
+            since: Inclusive window start (typically local midnight converted
+                to UTC via ``local_midnight_utc``). Naive datetimes are coerced
+                to UTC; stored timestamps are UTC ISO strings.
 
         Returns:
             Number of successful submissions in the window; ``0`` on error

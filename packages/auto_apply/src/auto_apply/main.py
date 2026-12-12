@@ -341,9 +341,13 @@ def _print_check_config(profile_repo) -> None:
     except Exception:
         tk_status = "unknown (could not probe)"
 
+    from auto_apply.domain.config import LOG_DIR, USER_DATA_DIR  # noqa: PLC0415
+
     print("\nAutoApply — Environment Configuration Check\n")
     print(f" Platform          : {env.os_name} ({env.os_version})")
     print(f" Python version    : {PlatformInspector.inspect().python_version}")
+    print(f" Data directory    : {USER_DATA_DIR.resolve()}")
+    print(f" Log file          : {(LOG_DIR / 'app.log').resolve()}")
     print(f" CPU cores         : {env.cpu_cores}")
     print(f" RAM (MB)          : {env.ram_mb}")
     print(f" Free disk (MB)    : {env.disk_free_mb}")
@@ -663,9 +667,7 @@ def _handle_encrypt_profile(profile_repo) -> None:
         vault_repo = ProfileRepository(master_password=password)
         vault_path = vault_repo.save_profile(profile)
 
-        print(f"\n  ✓ Profile encrypted: {vault_path}")
-        print("  Set AA_VAULT_PASSWORD env var to skip the password prompt")
-        print("  in future sessions.\n")
+        print(f"\n  ✓ Profile encrypted: {vault_path}\n")
 
     except KeyboardInterrupt:
         print("\n  Encryption cancelled.")

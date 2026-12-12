@@ -552,15 +552,35 @@ class SettingsEditor(tk.Toplevel):
         config = self.profile.app_config
         politeness = self.profile.politeness
 
-        # 1. Daily Limit (Admin Lockable)
+        # 1. Daily Limit & Session Cap (0 = zero applications allowed)
         limit_locked = self.admin_policy.max_applications_per_session is not None
         limit_state = tk.DISABLED if limit_locked else tk.NORMAL
-        limit_label = self._lock_label("Max Applications per Day:", limit_locked)
+        daily_label = self._lock_label(
+            "Max Applications per Day (50 (default), 0 = none):", False
+        )
+        ttk.Label(frame, text=daily_label).pack(anchor=tk.W, pady=(0, 5))
+        self._add_spinbox(
+            frame, "daily_limit", config.daily_application_limit, 0, 1000, 5
+        )
 
-        ttk.Label(frame, text=limit_label).pack(anchor=tk.W, pady=(0, 5))
-        admin_cap = self.admin_policy.max_applications_per_session or 1000
-        current_limit = min(config.daily_application_limit, admin_cap)
-        self._add_spinbox(frame, "daily_limit", current_limit, 1, admin_cap, 10, state=limit_state)  # noqa: E501
+        session_label = self._lock_label(
+            "Max Applications per Session (25 (default), 0 = none):", limit_locked
+        )
+        ttk.Label(frame, text=session_label).pack(anchor=tk.W, pady=(12, 5))
+        admin_cap = (
+            self.admin_policy.max_applications_per_session
+            if self.admin_policy.max_applications_per_session is not None
+            else 1000
+        )
+        raw_session = (
+            config.max_applications_per_session
+            if config.max_applications_per_session is not None
+            else int(self.registry.get_effective_config("max_applications_per_session", 25) or 25)
+        )
+        current_session_limit = min(raw_session, admin_cap)
+        self._add_spinbox(
+            frame, "session_limit", current_session_limit, 0, admin_cap, 5, state=limit_state
+        )
 
         # 2. Action Delay (Admin Lockable — min floor)
         delay_locked = self.admin_policy.min_action_delay_seconds is not None
@@ -890,8 +910,24 @@ class SettingsEditor(tk.Toplevel):
                 self.profile.app_config.enable_behavior_humanization = self._vars["humanize"].get()  # noqa: E501
 
             # -- Safety tab (skip admin-locked fields) ---------------------
-            if not self.admin_policy.is_field_locked("max_applications_per_session"):
-                self.profile.app_config.daily_application_limit = self._vars["daily_limit"].get()  # noqa: E501
+            if "daily_limit" in self._vars:
+                self.profile.app_config.daily_application_limit = int(
+                    self._vars["daily_limit"].get()
+                )
+            if (
+                "session_limit" in self._vars
+                and not self.admin_policy.is_field_locked("max_applications_per_session")
+            ):
+                chosen_session = int(self._vars["session_limit"].get())
+                default_session = int(
+                    self.registry.get_effective_config("max_applications_per_session", 25)
+                    or 25
+                )
+                if (
+                    self.profile.app_config.max_applications_per_session is not None
+                    or chosen_session != default_session
+                ):
+                    self.profile.app_config.max_applications_per_session = chosen_session
 
             if not self.admin_policy.is_field_locked("min_action_delay_seconds"):
                 self.profile.politeness.default_delay = self._vars["default_delay"].get()  # noqa: E501

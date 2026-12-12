@@ -141,16 +141,17 @@ def _playwright() -> Stack:
 
 
 def _selenium() -> Stack:
-    webdriver = pytest.importorskip("selenium.webdriver")
+    pytest.importorskip("selenium.webdriver")
+    import importlib.util
+
     from auto_apply.adapters.secondary.browser.selenium_adapter import SeleniumAdapter
 
-    opts = webdriver.ChromeOptions()
-    for arg in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage"):
-        opts.add_argument(arg)
-    try:
-        driver = webdriver.Chrome(options=opts)
-    except Exception as exc:
-        pytest.skip(f"Cannot create Chrome driver: {exc}")
+    shared_path = Path(__file__).parent / "result_lists" / "conftest.py"
+    spec = importlib.util.spec_from_file_location("_rl_managed_chrome", shared_path)
+    assert spec is not None and spec.loader is not None
+    shared = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(shared)
+    driver = shared.start_managed_chrome()
     return Stack(SeleniumAdapter(driver), driver.execute_script, driver.quit)
 
 

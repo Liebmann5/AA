@@ -831,9 +831,9 @@ def build_orchestrator(  # noqa: PLR0914
             ),
             # Both caps read through the typed EffectiveConfig — the first
             # two live callers of get_effective_settings().
-            # daily_application_limit: the per-UTC-day cap, counted across
-            # sessions. Sourced from the daily knob, NOT from
-            # max_applications_per_session — those are different windows, and
+            # daily_application_limit: the per-local-day cap, counted across
+            # sessions since local midnight (converted to UTC). Sourced from
+            # the daily knob, NOT from max_applications_per_session — those are different windows, and
             # feeding the session number in here made a user's configured
             # daily limit a dead write while silently capping every day at the
             # session number. The session cap is enforced separately by

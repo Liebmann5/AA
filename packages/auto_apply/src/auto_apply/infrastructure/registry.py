@@ -121,11 +121,11 @@ _RUNTIME_DEFAULTS_FALLBACK: dict[str, Any] = {
     },
     "preferred_browser_order": ["chrome", "firefox", "edge", "safari"],
     "framework_order": ["playwright", "selenium", "camoufox"],
-    "max_applications_per_session": 50,
+    "max_applications_per_session": 25,
     "max_applications_per_company": 3,
-    # Per-UTC-day cap counted across sessions; distinct from the per-run
-    # session cap above. Mirrors runtime_defaults.yaml (parity-pinned).
-    "daily_application_limit": 1000,
+    # Per-local-day cap counted across sessions since local midnight; distinct
+    # from the per-run session cap above. Mirrors runtime_defaults.yaml.
+    "daily_application_limit": 50,
     "cooldown_days_default": 180,
     "max_discovery_results_per_query": 30,
     "task_retry_limit": 3,
@@ -604,7 +604,7 @@ class CapabilitiesRegistry:
             # session is refused at startup rather than degraded into one.
             low_resource_overrides = {
                 "max_applications_per_session": min(
-                    merged.get("max_applications_per_session", 50), 25
+                    merged.get("max_applications_per_session", 25), 25
                 ),
                 "max_discovery_results_per_query": min(
                     merged.get("max_discovery_results_per_query", 30), 15
@@ -957,7 +957,7 @@ class CapabilitiesRegistry:
             research_signals_active=research_signals_active,
             is_low_resource=self.is_low_resource_environment(),
             max_applications_per_session=self.get_effective_config(
-                "session.max_applications", None
+                "max_applications_per_session", None
             ),
             max_concurrent_sources=max(
                 1, int(self.get_effective_config("discovery.max_concurrent_sources", 1))

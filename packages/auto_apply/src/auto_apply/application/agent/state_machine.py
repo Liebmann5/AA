@@ -160,6 +160,7 @@ VALID_TRANSITIONS: frozenset[tuple[AgentState, AgentState]] = frozenset({
 
     # ── Startup sequence ─────────────────────────────────────────────────
     (AgentState.IDLE,           AgentState.INITIALIZING),
+    (AgentState.IDLE,           AgentState.ERROR_RECOVERY),  # Health signal while idling
     (AgentState.INITIALIZING,   AgentState.RUNNING),
     (AgentState.INITIALIZING,   AgentState.FAILED),      # Failed during setup
 

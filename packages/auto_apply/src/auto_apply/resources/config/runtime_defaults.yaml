@@ -66,12 +66,14 @@ framework_order:
 # ─────────────────────────────────────────────────────────────────────────────
 # Session limits  (conservative — safe for low-resource users)
 # ─────────────────────────────────────────────────────────────────────────────
-max_applications_per_session: 50
+# Per-session cap: 25 (default). 0 means zero applications allowed.
+max_applications_per_session: 25
 max_applications_per_company: 3
-#! per-UTC-day cap, counted across sessions from the permanent applied_jobs
-#! log. Distinct from max_applications_per_session, which is per-run and
-#! in-memory. Overridden by ApplicationConfig.daily_application_limit.
-daily_application_limit: 1000
+#! Per-local-day cap: 50 (default), counted across sessions since local
+#! midnight (00:00:00 in the host's local timezone converted to UTC) from the
+#! permanent applied_jobs log. Distinct from max_applications_per_session.
+#! Setting 0 means zero applications allowed (never unlimited).
+daily_application_limit: 50
 cooldown_days_default: 180
 max_discovery_results_per_query: 30
 

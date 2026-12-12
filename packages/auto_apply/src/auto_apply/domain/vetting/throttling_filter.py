@@ -1,18 +1,71 @@
-"""Provides sophisticated rate-limiting logic based on company history.
+"""Provides rate-limiting logic based on company history and daily quotas.
 
-This module implements a hierarchical decision engine to determine if a company
-is currently in a 'Cooldown' period, and whether the user has room left in
-their daily and per-company application quotas.
+This module implements a hierarchical decision engine to determine whether the
+user has room left in their local-calendar-day and per-company application
+quotas, and whether a company is currently inside a cooldown period.
 """
 
+from __future__ import annotations
+
 import logging
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import datetime, timezone, tzinfo
 
 from auto_apply.domain.models.job import Job
 from auto_apply.domain.models.profile import UserProfile
 from auto_apply.domain.ports.repository_port import JobRepositoryPort
 
 logger = logging.getLogger(__name__)
+
+
+def local_midnight_utc(
+    *,
+    clock: Callable[[], datetime] | None = None,
+    local_zone: tzinfo | None = None,
+) -> datetime:
+    """Return 00:00:00 of the current local calendar day, converted to UTC.
+
+    Built from the local calendar date ``(year, month, day)`` plus the local
+    zone's own offset rules at ``00:00:00`` on that date — never by reusing the
+    current instant's UTC offset — so spring-forward and fall-back daylight-saving
+    change days compute exact local midnight.
+
+    Args:
+        clock: Injectable clock returning the current instant (naive assumed UTC,
+            or timezone-aware). Defaults to ``datetime.now(timezone.utc)``.
+        local_zone: Injectable PEP 495 ``tzinfo`` defining local wall-clock rules.
+            When ``None``, queries the host OS C runtime's local timezone rules
+            at ``00:00:00`` on the current local calendar date.
+    """
+    now_raw = clock() if clock is not None else datetime.now(timezone.utc)
+    now_utc = (
+        now_raw.replace(tzinfo=timezone.utc)
+        if now_raw.tzinfo is None
+        else now_raw.astimezone(timezone.utc)
+    )
+    if local_zone is not None:
+        local_date = now_utc.astimezone(local_zone).date()
+        midnight_local = datetime(
+            local_date.year,
+            local_date.month,
+            local_date.day,
+            0,
+            0,
+            0,
+            fold=0,
+            tzinfo=local_zone,
+        )
+        return midnight_local.astimezone(timezone.utc)
+
+    local_date = now_utc.astimezone().date()
+    return datetime(
+        local_date.year,
+        local_date.month,
+        local_date.day,
+        0,
+        0,
+        0,
+    ).astimezone(timezone.utc)
 
 
 class ThrottlingFilter:
@@ -22,36 +75,18 @@ class ThrottlingFilter:
 
     0.  Daily quota (user-global). Runs first because it does not depend on
         the job's company, and therefore also gates jobs whose company is
-        unknown. The window is "since 00:00 UTC today" — UTC because
-        ``applied_at`` is persisted as UTC ISO strings by every persistence
-        path, so the window boundary and the stored values share one clock.
-        The count comes from the permanent ``applied_jobs`` log filtered to
-        successful outcomes, the same definition of "applied" used by
-        cross-session deduplication — one definition, two consumers.
+        unknown. The window starts at ``00:00:00`` in the user's local timezone
+        converted to UTC (``local_midnight_utc``), while ``applied_at`` is
+        persisted in UTC. Setting ``daily_application_limit = 0`` means zero
+        applications allowed (never unlimited).
     1.  Per-company application cap.
     2.  Per-company cooldown, resolved by the hierarchy:
-        company mandate → user preference → system default.
-
-    All limits are required constructor parameters injected from the merged
-    effective config at the composition root (the ``cooldown_days_default``
-    pattern). None are read from the profile or hardcoded here: the previous
-    implementations kept ``profile.app_config.daily_application_limit`` in an
-    attribute that was never read, and ``MAX_APPLICATIONS_PER_COMPANY = 3``
-    as a class constant that ignored the ``max_applications_per_company``
-    config key — two user-facing caps that were dead writes.
+        company mandate -> user preference -> system default.
 
     Naming note: the daily-limit attribute is deliberately named
-    ``_daily_limit`` because the standing red pin
-    ``test_daily_limit_is_read_after_being_computed``
+    ``_daily_limit`` because ``test_daily_limit_is_read_after_being_computed``
     (tests/domain/test_application_caps.py) asserts by AST that this exact
-    attribute name is read. Renaming it would silently re-break the pin.
-    Do not rename it without rewriting that test.
-
-    Bounds note: ``max_applications_per_company`` is passed through
-    unvalidated (``EffectiveConfig`` types it as a bare ``int``;
-    ``SessionPlan``'s ``ge=1, le=20`` validation does not apply on this
-    path). A value of 0 blocks every application to any known company —
-    treated as a deliberate, if extreme, configuration rather than coerced.
+    attribute name is read.
     """
 
     def __init__(
@@ -62,54 +97,36 @@ class ThrottlingFilter:
         cooldown_days_default: int,
         daily_application_limit: int,
         max_applications_per_company: int,
+        clock: Callable[[], datetime] | None = None,
+        local_zone: tzinfo | None = None,
     ) -> None:
-        """Initializes the filter.
-
-        Args:
-            profile: User settings containing default preferences.
-            job_repo: Port for querying persisted application history.
-            cooldown_days_default: System cooldown used when higher authorities
-                do not provide a value.
-            daily_application_limit: Maximum successful applications allowed
-                per UTC day, from the merged effective configuration.
-            max_applications_per_company: Maximum completed applications
-                allowed per company, from the merged effective configuration
-                (``max_applications_per_company``). Both limits are required
-                (no defaults) so their absence is a construction error rather
-                than a silent fallback.
-        """
+        """Initialize the filter with injected effective limits and optional clock/zone."""
         self._profile = profile
         self._job_repo = job_repo
         self._cooldown_days_default = cooldown_days_default
         self._daily_limit = daily_application_limit
         self._max_applications_per_company = max_applications_per_company
+        self._clock = clock
+        self._local_zone = local_zone
 
     def filter(self, job: Job) -> tuple[bool, str]:
-        """Evaluates if a new application is allowed right now.
-
-        Hierarchy of Authority:
-        0. Daily quota (user-global, cross-session).
-        1. Per-company application cap.
-        2. Company Mandate (scraped from "Thank You" page text).
-        3. User Preference (profile settings).
-        4. System Default cooldown.
-
-        Args:
-            job: The candidate job.
-
-        Returns:
-            A ``(pass, reason)`` tuple — ``True`` means the job cleared
-            throttling, ``False`` means it was blocked.
-        """
-        # 0. Daily quota — before the company checks, so an exhausted quota
-        #    also gates jobs whose company is unknown.
-        applied_today = self._job_repo.count_applications_since(
-            self._today_utc_start()
+        """Evaluate whether a new application is allowed right now."""
+        boundary_utc = local_midnight_utc(
+            clock=self._clock,
+            local_zone=self._local_zone,
         )
+        applied_today = self._job_repo.count_applications_since(boundary_utc)
         if applied_today >= self._daily_limit:
+            boundary_iso = boundary_utc.isoformat()
+            logger.info(
+                "Daily application limit reached | applied_today=%d daily_application_limit=%d local_midnight_utc=%s",
+                applied_today,
+                self._daily_limit,
+                boundary_iso,
+            )
             return False, (
                 f"Daily application limit reached "
-                f"({applied_today}/{self._daily_limit} since 00:00 UTC)"
+                f"({applied_today}/{self._daily_limit} since local midnight {boundary_iso})"
             )
 
         company_name = job.company
@@ -128,7 +145,12 @@ class ThrottlingFilter:
             return True, "No previous history"
 
         cooldown_days = self._calculate_cooldown_authority(company_name)
-        days_since = (datetime.now(timezone.utc) - last_applied_date).days
+        now_utc = (
+            self._clock().astimezone(timezone.utc)
+            if self._clock is not None
+            else datetime.now(timezone.utc)
+        )
+        days_since = (now_utc - last_applied_date).days
 
         if days_since < cooldown_days:
             remaining = cooldown_days - days_since
@@ -137,18 +159,7 @@ class ThrottlingFilter:
         return True, "Cooldown Expired"
 
     def _calculate_cooldown_authority(self, company_name: str) -> int:
-        """Determines the authoritative cooldown period for a company.
-
-        Takes the maximum of the company-mandated cooldown, the user's
-        preferred cooldown, and the system default — so we always err on
-        the side of waiting longer.
-
-        Args:
-            company_name: The company being evaluated.
-
-        Returns:
-            The effective cooldown period in days.
-        """
+        """Determine the authoritative cooldown period for a company."""
         company_mandate = self._job_repo.get_company_mandate_cooldown(company_name)
         if company_mandate:
             return int(company_mandate)
@@ -160,16 +171,11 @@ class ThrottlingFilter:
 
         return self._cooldown_days_default
 
-    @staticmethod
-    def _today_utc_start() -> datetime:
-        """Returns midnight this morning, UTC.
-
-        UTC is the only defensible window boundary: ``applied_at`` is written
-        as ``datetime.now(timezone.utc).isoformat()`` everywhere it is
-        persisted, so the boundary and the stored values share one clock.
-        """
-        return datetime.now(timezone.utc).replace(
-            hour=0, minute=0, second=0, microsecond=0
+    def _today_local_midnight_utc(self) -> datetime:
+        """Return today's local midnight converted to UTC."""
+        return local_midnight_utc(
+            clock=self._clock,
+            local_zone=self._local_zone,
         )
 
     def check(self, job: Job) -> tuple[bool, str]:

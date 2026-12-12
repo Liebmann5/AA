@@ -64,11 +64,6 @@ ENTRY_POINTS = [
 # ─────────────────────────────────────────────────────────────────────────────
 
 KNOWN_UNREACHABLE: dict[str, tuple[str, str]] = {
-    "auto_apply.adapters.secondary.browser.browser_lifecycle": (
-        "WIRE-LATER",
-        "BrowserManager context manager; the orchestrator closes the driver "
-        "via ResilientDriver/_teardown instead",
-    ),
     "auto_apply.adapters.secondary.browser.static_fetch_adapter": (
         "PLANNED",
         "empty stub for the zero-browser fetch adapter (Bible 7.1); "

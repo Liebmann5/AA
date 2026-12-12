@@ -1,8 +1,8 @@
 ---
 title: Project Status
 status: reviewed
-last_verified: 2026-10-30
-verified_against: "suite 2638 passed / 7 skipped / 1 xfailed on Windows; live runs 2026-10-30"
+last_verified: 2026-12-06
+verified_against: "suite 3948 passed / 28 skipped / 1 xfailed on Windows (work/side-task Slice 1); live runs 2026-11-26"
 audience: everyone
 ---
 
@@ -13,7 +13,7 @@ is asserted here and nowhere else. If another document contradicts this one,
 this one is right and the other is a defect — please
 [report it](https://github.com/Liebmann5/AA/issues/new?template=documentation.yml).
 
-**Last verified:** 2026-09-19 · **Commit:** `main` after PR #7 (`c415338`)
+**Last verified:** 2026-12-06 · **Commit:** `work/side-task` Slice 1 after `7e3f52d`
 
 ---
 
@@ -163,9 +163,9 @@ a defect in that document.**
 
 | Gate | State |
 | --- | --- |
-| Test suite | **2638 passed, 7 skipped, 1 xfailed** |
+| Test suite | **3948 passed, 28 skipped, 1 xfailed** |
 | `ruff check src --select F821` | Clean |
-| `mypy src/auto_apply` | Clean across 264 files |
+| `mypy src/auto_apply` | Clean across 417 files |
 | `mypy --explicit-package-bases tests` | Clean |
 | CI matrix | `{ubuntu, windows, macos}` × `{3.10, 3.11, 3.12, 3.13, 3.14, 3.15}` (18 legs) |
 | CI blocking since | 2026-09-05 |
@@ -179,16 +179,16 @@ Highest first. These are the reasons AA is not alpha.
 
 | ID | Defect | Impact |
 | --- | --- | --- |
-| L-6 | A test leaks a browser process; the shell does not return until a window is closed by hand | **The suite cannot run fully unattended** |
+| ~~L-6~~ | **Fixed 2026-12-06 (Slice 1):** `browser_lifecycle` snapshots and reaps `service.process` child trees on teardown and `_ManagedChrome` bounds cold-start CI hangs | Unattended suite returns cleanly |
 | L-8 | Company names truncate to one character in exports (10 of 14 rows in one run) | Research output is degraded; recoverable from the URL |
 | L-9 | The exported `source` column always reads `history` | Which engine found a job is lost — the column you most want, given that only Bing yields |
-| L-10 | The export dialogue defaults into the repository and describes plaintext as a convenience | A profile with real identity data was written to `packages/` |
+| ~~L-10~~ | **Fixed 2026-12-06 (Slice 1):** the export dialogue defaults to `dev_data/exports` outside the repository and warns plainly before writing unencrypted plaintext PII (encrypted `AES-256-GCM` export scheduled in Slice 4b) | Plaintext exports no longer land in `packages/` unannounced |
 | L-7 | Discovery yield is Bing-only | Two of three providers return nothing |
 | ~~L-5~~ | **Fixed 2026-09-10 (item 12A):** the challenge pause now happens in place, on the challenging page, before any outcome is recorded; a solve continues the same attempt | Remaining: prove it on a live run |
-| L-4 | `IDLE → ERROR_RECOVERY` is missing from the transition table | The dashboard shows `PAUSED` while the agent state is `IDLE` |
-| L-1 | Settings cannot save a profile with an empty optional `Literal` field | Blocks editing for some profiles |
-| L-2 | Two write paths disagree about résumé path portability | Onboarding breaks `--portable` for the users who need it |
-| L-3 | The onboarding résumé picker starts blank and warns nobody at finish | Silent misconfiguration |
+| ~~L-4~~ | **Fixed 2026-12-06 (Slice 1):** `(AgentState.IDLE, AgentState.ERROR_RECOVERY)` added to `VALID_TRANSITIONS` | Idle health signals transition cleanly |
+| ~~L-1~~ | **Fixed (verified 2026-12-06, `choice_field.py` / `test_choice_field.py`):** optional `Literal` choice fields offer `(none)` first and save `None` cleanly in both GUI and CLI | Settings saves profiles with empty optional choices |
+| ~~L-2~~ | **Fixed 2026-12-06 (Slice 1):** GUI onboarding passes `resume_path` through `make_portable_path`, matching `SettingsEditor` | Onboarding preserves `--portable` relative paths |
+| ~~L-3~~ | **Fixed 2026-12-06 (Slice 1):** GUI onboarding warns and asks confirmation before saving when `resume_path` is left blank | Blank resume is no longer silent |
 | F-9 | The PII sentinel pin does not cover the surface formatters | A formatter interpolating a profile field would slip through |
 | F-10 | Authorisation evidence is in-memory only | The POLICY stamp exists during a run and not after it |
 

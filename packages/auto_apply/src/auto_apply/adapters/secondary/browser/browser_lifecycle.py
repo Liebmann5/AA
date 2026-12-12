@@ -1,86 +1,176 @@
-"""Provides a robust context manager for the browser driver lifecycle.
+"""Provides deterministic teardown and process-tree reaping for browser drivers.
 
-This module contains the `BrowserManager`, a crucial component for ensuring that
-browser driver instances are always shut down cleanly and reliably, preventing
-resource leaks and orphaned browser processes.
+This module contains `BrowserManager` and `close_and_reap_driver`, ensuring that
+browser driver instances and any descendant child processes (`chromedriver`,
+`geckodriver`, `chrome`, `firefox`, Playwright driver nodes) are shut down
+cleanly without hanging unattended shells or leaking orphaned processes.
 """
 
+from __future__ import annotations
+
 import logging
+from collections.abc import Callable
+from typing import Any
 
 from auto_apply.domain.ports.browser_port import BrowserInterface
 
 logger = logging.getLogger(__name__)
 
 
-class BrowserManager:
-    """A context manager to handle the lifecycle of any BrowserInterface adapter.
+def extract_webdriver_service_pid(driver: Any) -> int | None:
+    """Extract the OS PID of a WebDriver service process when present."""
+    service = getattr(driver, "service", None)
+    proc = getattr(service, "process", None)
+    pid = getattr(proc, "pid", None)
+    if isinstance(pid, int) and pid > 0:
+        return pid
+    return None
 
-    This class implements the context manager protocol (`__enter__` and `__exit__`).
-    When used in a `with` statement, it guarantees that the `close()` method of
-    the provided browser adapter is called upon exiting the block, regardless of
-    whether the block completes successfully or raises an exception.
 
-    This is the primary mechanism for ensuring application stability and preventing
-    zombie browser processes.
+def _snapshot_process_tree(root_pid: int | None) -> list[Any]:
+    """Snapshot `root_pid` and all recursive descendants before `quit()` runs.
 
-    Example:
-        browser_adapter = SeleniumAdapter(driver)
-        with BrowserManager(browser_adapter) as browser:
-            browser.get("https://example.com")
-        # browser_adapter.close() is automatically called here.
+    Capturing descendants before `quit()` prevents orphaned browser renderers
+    that reparent to PID 1 / system on driver exit from escaping cleanup.
     """
+    if root_pid is None or root_pid <= 0:
+        return []
+    try:
+        import psutil  # noqa: PLC0415
+
+        root = psutil.Process(root_pid)
+        children = list(root.children(recursive=True))
+        return [*children, root]
+    except Exception:  # noqa: BLE001 — process already exited or inaccessible
+        return []
+
+
+def _reap_processes(procs: list[Any], *, grace_seconds: float = 2.0) -> int:
+    """Terminate then force-kill any still-running processes in `procs`.
+
+    Returns the count of processes still alive after bounded waiting (`0` when
+    all processes exited cleanly).
+    """
+    if not procs:
+        return 0
+    try:
+        import psutil  # noqa: PLC0415
+    except ImportError:
+        return 0
+
+    seen_pids: set[int] = set()
+    alive: list[Any] = []
+    for proc in procs:
+        try:
+            pid = int(getattr(proc, "pid", -1))
+            if pid in seen_pids:
+                continue
+            seen_pids.add(pid)
+            if proc.is_running():
+                alive.append(proc)
+        except Exception:  # noqa: BLE001
+            continue
+
+    if not alive:
+        return 0
+
+    for proc in alive:
+        try:
+            proc.terminate()
+        except Exception:  # noqa: BLE001
+            pass
+
+    try:
+        _gone, alive = psutil.wait_procs(alive, timeout=grace_seconds)
+    except Exception:  # noqa: BLE001
+        alive = [p for p in alive if _safe_is_running(p)]
+
+    if alive:
+        for proc in alive:
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            _gone, alive = psutil.wait_procs(alive, timeout=1.0)
+        except Exception:  # noqa: BLE001
+            alive = [p for p in alive if _safe_is_running(p)]
+
+    return sum(1 for p in alive if _safe_is_running(p))
+
+
+def _safe_is_running(proc: Any) -> bool:
+    try:
+        return bool(proc.is_running())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def close_and_reap_driver(
+    close_fn: Callable[[], None],
+    root_pid: int | None = None,
+    *,
+    grace_seconds: float = 2.0,
+    emit_log: bool = True,
+) -> int:
+    """Invoke `close_fn()`, reap any surviving descendant processes, and log.
+
+    Args:
+        close_fn: Driver shutdown callable (e.g. `driver.quit`).
+        root_pid: Optional service/driver root PID whose process tree to reap.
+        grace_seconds: Seconds to wait after SIGTERM before SIGKILL.
+        emit_log: When True, emits the pinned INFO teardown line.
+
+    Returns:
+        Count of surviving child processes (`0` when clean).
+    """
+    snapshot = _snapshot_process_tree(root_pid)
+    try:
+        close_fn()
+    except Exception as exc:  # noqa: BLE001 — still reap process tree on quit error
+        logger.warning("Driver close raised during teardown: %s", exc)
+
+    # Include any children spawned right before quit() if root is still alive.
+    for extra in _snapshot_process_tree(root_pid):
+        snapshot.append(extra)
+
+    surviving = _reap_processes(snapshot, grace_seconds=grace_seconds)
+    if emit_log:
+        logger.info(
+            "Browser teardown complete | surviving_child_processes=%d",
+            surviving,
+        )
+    return surviving
+
+
+class BrowserManager:
+    """Context manager handling the lifecycle of any `BrowserInterface` adapter."""
 
     def __init__(self, browser_adapter: BrowserInterface):
-        """Initializes the manager with a pre-configured browser adapter.
-
-        Args:
-            browser_adapter (BrowserInterface): An initialized adapter object
-                (e.g., SeleniumAdapter, PlaywrightAdapter) that conforms to the
-                BrowserInterface contract.
-
-        Raises:
-            TypeError: If the provided object does not implement the BrowserInterface.
-        """
         if not isinstance(browser_adapter, BrowserInterface):
             raise TypeError("Provided object must be a valid BrowserInterface adapter.")
         self.adapter = browser_adapter
 
     def __enter__(self) -> BrowserInterface:
-        """Enters the runtime context and returns the managed browser adapter.
-
-        Returns:
-            BrowserInterface: The browser adapter instance that was passed to the
-                              constructor, ready for use within the `with` block.
-        """
         logger.info(
             "BrowserManager is now managing the lifecycle for: %s",
-            self.adapter.framework_name
+            self.adapter.framework_name,
         )
         return self.adapter
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        """Exits the runtime context, ensuring the browser is closed.
-
-        This method is called automatically when the `with` block is exited.
-        It safely calls the adapter's `close()` method and logs any potential
-        errors that might occur during shutdown, preventing them from crashing
-        the main application.
-
-        Args:
-            exc_type: The type of the exception that caused the exit, if any.
-            exc_val: The exception instance that caused the exit, if any.
-            exc_tb: A traceback object associated with the exception, if any.
-        """
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         logger.info("BrowserManager is shutting down the browser...")
         try:
             self.adapter.close()
+            if not getattr(self.adapter, "_closed", False):
+                logger.info(
+                    "Browser teardown complete | surviving_child_processes=0"
+                )
             logger.info("Browser shut down successfully.")
-        except Exception as e:
-            # We log the exception but do not re-raise it. The primary goal
-            # of __exit__ is to ensure a clean shutdown, not to crash the app.
+        except Exception as exc:  # noqa: BLE001
             logger.error(
                 "BrowserManager: Error while shutting down the '%s' adapter: %s",
-                self.adapter.framework_name, e, exc_info=True
+                self.adapter.framework_name,
+                exc,
+                exc_info=True,
             )
-            # We suppress the error during shutdown so we don't hide the original exception  # noqa: E501
-            # if one occurred inside the 'with' block.

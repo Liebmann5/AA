@@ -82,7 +82,7 @@ def test_aggregator_observation_with_start_then_stop(aggregator):
 # Consent gate tests
 # ─────────────────────────────────────────────────────────────────────────────
 
-def test_aggregator_consent_gate(monkeypatch):
+def test_aggregator_consent_gate(monkeypatch, tmp_path: Path):
     """ResearchSignalAggregator only runs when consent is active."""
     # An enabled aggregator resolves AA_RESEARCH_SALT at construction (item 4a).
     monkeypatch.setenv("AA_RESEARCH_SALT", "consent-gate-test-salt")
@@ -94,7 +94,7 @@ def test_aggregator_consent_gate(monkeypatch):
     assert mgr.is_active()
 
     agg = ResearchSignalAggregator(
-        db_path=Path("/tmp/test_signals.db"),  # noqa: S108 — test path
+        db_path=tmp_path / "test_signals.db",
         consent_version=mgr.consent_version,
     )
     assert agg.is_enabled

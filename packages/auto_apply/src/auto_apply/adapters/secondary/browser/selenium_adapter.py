@@ -22,6 +22,10 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 # All references to Selenium classes are replaced by globally cached
 # variables that are populated the first time an adapter is instantiated.
 
+from auto_apply.adapters.secondary.browser.browser_lifecycle import (
+    close_and_reap_driver,
+    extract_webdriver_service_pid,
+)
 from auto_apply.domain.models.motion import (
     MotionCapabilities,
     MotionKind,
@@ -280,6 +284,7 @@ class SeleniumAdapter(BrowserInterface):
         # is harmless because the tool always sets wheel_origin explicitly.
         self._cursor_x: int = 0
         self._cursor_y: int = 0
+        self._closed: bool = False
 
     @property
     def framework_name(self) -> str:
@@ -326,11 +331,12 @@ class SeleniumAdapter(BrowserInterface):
         self._driver.get(url)
 
     def close(self) -> None:
-        """Closes the browser and releases all associated resources."""
-        try:
-            self._driver.quit()
-        except Exception as e:
-            logger.warning(f"Error closing Selenium driver: {e}")
+        """Closes the browser and reaps any surviving driver/child processes."""
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
+        root_pid = extract_webdriver_service_pid(self._driver)
+        close_and_reap_driver(self._driver.quit, root_pid=root_pid)
 
     def back(self) -> None:
         """Navigates back one step in the browser's history."""

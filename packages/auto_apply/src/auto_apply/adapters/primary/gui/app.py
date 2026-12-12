@@ -101,6 +101,7 @@ from auto_apply.application.services.answer_settings import (
 )
 from auto_apply.application.services.profile_validator import TEMPLATE_PROFILE_NAME
 from auto_apply.application.services.ui_schema import UIField, build_ui_schema
+from auto_apply.domain.config import USER_DATA_DIR
 from auto_apply.domain.models.profile import UserProfile, make_portable_path
 from auto_apply.domain.models.ui_contract import (
     SessionHistoryEntry,
@@ -185,7 +186,7 @@ def _build_profile_from_onboarding(
             "city": values.get("personal_info.city", "").strip(),
             "state": values.get("personal_info.state", "").strip(),
             "zip_code": values.get("personal_info.zip_code", "").strip(),
-            "resume_path": resume or None,
+            "resume_path": make_portable_path(resume) if resume else None,
         },
         "links": {},
         "career_summary": values.get("career_summary", "").strip(),
@@ -202,6 +203,30 @@ def _build_profile_from_onboarding(
         },
     }
     return UserProfile(**data)
+
+
+def _confirm_onboarding_resume(
+    resume_path: str,
+    *,
+    confirm_fn: Callable[[str, str], bool] | None = None,
+) -> bool:
+    """Warn and ask for explicit confirmation when onboarding finishes with no resume."""
+    if resume_path and resume_path.strip():
+        return True
+    ask = confirm_fn or (
+        lambda title, msg: bool(
+            messagebox.askyesno(title, msg, default=messagebox.NO)
+        )
+    )
+    return bool(
+        ask(
+            "No resume selected",
+            "No resume file was selected. Most job applications require a "
+            "resume upload, and applications needing one will be skipped until "
+            "you add a resume in Settings -> Documents.\n\n"
+            "Create this profile without a resume anyway?",
+        )
+    )
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -669,6 +694,13 @@ class AutoApplyApp(tk.Tk):
                 )
                 return
 
+            values["personal_info.resume_path"] = resume_var.get().strip()
+            if not _confirm_onboarding_resume(values["personal_info.resume_path"]):
+                status_var.set(
+                    "Please choose a resume file above, or confirm continuing without one."
+                )
+                return
+
             legal_answers = {
                 "has_work_authorization": auth_var.get() == "yes",
                 "requires_sponsorship": sponsor_var.get() == "yes",
@@ -935,13 +967,31 @@ class AutoApplyApp(tk.Tk):
     # =====================================================================
 
     def _export_profile_dialog(self) -> None:
-        """Export the active profile to a user-chosen directory."""
+        """Export the active profile as plaintext JSON outside the repository tree."""
         if self.controller is None or self.profile is None:
             return
+        default_export_dir = USER_DATA_DIR / "exports"
+        try:
+            default_export_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.debug("Could not pre-create default export dir %s: %s", default_export_dir, exc)
+
         directory = filedialog.askdirectory(
-            title="Choose a folder for the profile export"
+            title="Choose a folder for the profile export",
+            initialdir=str(default_export_dir),
         )
         if not directory:
+            return
+        confirmed = messagebox.askokcancel(
+            "Plaintext profile export warning",
+            "Warning: The exported profile JSON is unencrypted plaintext "
+            "containing your personal identity data (name, email, phone, "
+            "address, and work history).\n\n"
+            "Save it only to a private folder you control, never inside a "
+            "shared folder or version-controlled repository.\n\n"
+            f"Export plaintext profile JSON to:\n{directory}?",
+        )
+        if not confirmed:
             return
         try:
             path = self.controller.export_profile(
@@ -950,7 +1000,8 @@ class AutoApplyApp(tk.Tk):
             messagebox.showinfo(
                 "Profile exported",
                 f"Profile written to:\n{path}\n\n"
-                "(plaintext JSON — readable on any machine, no password needed)",
+                "Note: This file is unencrypted plaintext containing personal "
+                "identity data. Delete or move it once your transfer is complete.",
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Profile export failed: %s", exc)

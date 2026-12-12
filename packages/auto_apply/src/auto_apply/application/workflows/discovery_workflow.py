@@ -50,6 +50,7 @@ from auto_apply.domain.ports.research_port import (
     SearchPlanObservation,
 )
 from auto_apply.domain.services.route_arrival import shown_host
+from auto_apply.domain.vetting.logic_filters import match_profile_blocklist
 
 logger = logging.getLogger(__name__)
 
@@ -632,34 +633,63 @@ class DiscoveryWorkflow:
             t.lower() for t in (getattr(prefs, "blocked_vocabulary", []) or [])
         ]
         blocked_companies: list[str] = [
-            c.lower() for c in (getattr(prefs, "blocked_companies", []) or [])
+            c.strip() for c in (getattr(prefs, "blocked_companies", []) or []) if str(c).strip()
         ]
         blocked_locations: list[str] = [
-            loc.lower() for loc in (getattr(prefs, "blocked_locations", []) or [])
+            loc.strip() for loc in (getattr(prefs, "blocked_locations", []) or []) if str(loc).strip()
+        ]
+        blocked_titles: list[str] = [
+            bt.strip() for bt in (getattr(prefs, "blocked_job_titles", []) or []) if str(bt).strip()
         ]
 
-        if not (blocked_vocab or blocked_companies or blocked_locations):
+        if not (blocked_vocab or blocked_companies or blocked_locations or blocked_titles):
             return jobs
 
         passed: list[Job] = []
         for job in jobs:
-            text = f"{job.title or ''} {job.location or ''}"
-            try:
-                entities = self._text_matcher.extract_entities(text)
-            except Exception:
-                entities = {"skills": [], "locations": [], "organizations": [], "experience_years": []}
+            # 1. Deterministic SpaCy-independent blocklist check across
+            #    blocked_companies, blocked_locations, and blocked_job_titles.
+            if match_profile_blocklist(self._profile, job) is not None:
+                continue
 
             title_lower = (job.title or "").lower()
             if any(word in title_lower for word in blocked_vocab):
                 continue
 
-            orgs = [o.lower() for o in entities.get("organizations", [])]
-            if any(bc in orgs for bc in blocked_companies):
-                continue
+            # 2. Optional progressive-enhancement entity check when SpaCy is active.
+            if blocked_companies or blocked_locations:
+                text = f"{job.title or ''} {job.location or ''}"
+                try:
+                    entities = self._text_matcher.extract_entities(text)
+                except Exception:
+                    entities = {
+                        "skills": [],
+                        "locations": [],
+                        "organizations": [],
+                        "experience_years": [],
+                    }
 
-            locs = [loc.lower() for loc in entities.get("locations", [])]
-            if any(bl in locs for bl in blocked_locations):
-                continue
+                orgs = [o.lower() for o in entities.get("organizations", [])]
+                matched_org = next(
+                    (bc for bc in blocked_companies if bc.lower() in orgs), None
+                )
+                if matched_org is not None:
+                    logger.info(
+                        "Blocked by profile blocklist | field=blocked_companies match=%s",
+                        matched_org,
+                    )
+                    continue
+
+                locs = [loc.lower() for loc in entities.get("locations", [])]
+                matched_loc = next(
+                    (bl for bl in blocked_locations if bl.lower() in locs), None
+                )
+                if matched_loc is not None:
+                    logger.info(
+                        "Blocked by profile blocklist | field=blocked_locations match=%s",
+                        matched_loc,
+                    )
+                    continue
 
             passed.append(job)
 

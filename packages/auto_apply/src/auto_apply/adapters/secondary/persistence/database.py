@@ -880,9 +880,10 @@ class DatabaseManager(WorkQueuePort):
         so "applied" means exactly one thing in both places.
 
         Args:
-            since_iso: Inclusive window start as a UTC ISO-8601 string.
-                ``applied_at`` values are written as UTC ISO strings, so the
-                comparison is lexicographic and exact.
+            since_iso: Inclusive window start as a UTC ISO-8601 string
+                (e.g. ``local_midnight_utc().isoformat()``). ``applied_at``
+                values are written as UTC ISO strings, so the comparison is
+                lexicographic and exact.
 
         Returns:
             Count of matching rows; 0 if none.

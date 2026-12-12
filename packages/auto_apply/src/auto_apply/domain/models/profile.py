@@ -582,7 +582,22 @@ class ApplicationConfig(BaseModel):
     # When use_proxies is on and this is None, AA must refuse to launch rather
     # than connect directly — see BrowserCascade._build_config.
     proxy_server: str | None = None
-    daily_application_limit: int = 1000
+    daily_application_limit: int = Field(
+        50,
+        ge=0,
+        description=(
+            "Maximum completed applications across all sessions per local "
+            "calendar day: 50 (default). Setting 0 blocks all applications."
+        ),
+    )
+    max_applications_per_session: int | None = Field(
+        None,
+        ge=0,
+        description=(
+            "Maximum completed applications in one session: None inherits "
+            "25 (default). Setting 0 blocks all applications."
+        ),
+    )
     # Gates ONLY the undetected-chromedriver stealth driver (registry.py
     # use_stealth_driver). It does not change pacing or pointer motion —
     # those come from motion_profile below. The default mirrors the registry
@@ -898,7 +913,9 @@ class UserProfile(BaseModel):
             if ac.preferred_browser and ac.preferred_browser != "any":
                 result["preferred_browser"] = ac.preferred_browser
             result["headless_mode"] = ac.headless_mode
-            result["max_applications_per_session"] = ac.daily_application_limit
+            result["daily_application_limit"] = ac.daily_application_limit
+            if ac.max_applications_per_session is not None:
+                result["max_applications_per_session"] = ac.max_applications_per_session
             result["enable_behavior_humanization"] = ac.enable_behavior_humanization
             result["auto_optimize_performance"] = ac.auto_optimize_performance
             # Emitted only when set: None means "inherit runtime_defaults",

@@ -64,9 +64,11 @@ abstract: >
   AA implements a hexagonal (ports and adapters) architecture with seeded,
   reproducible execution, and exports consent-gated, anonymised observations as
   signed, verifiable CSV and NDJSON bundles, with Apache Parquet available as
-  an optional dependency, for archival deposit. AA is pre-alpha software; at the
-  date of this record it has not yet completed an end-to-end application
-  submission, and that result is published rather than withheld.
+  an optional dependency, for archival deposit. AA is pre-alpha software; it has
+  completed its first two employer-confirmed submissions on Workable-hosted
+  forms (confirmation emails received 2026-11-26), following 0 of 18 attempts in
+  its earlier full live run, and has not yet completed a submission on any other
+  platform.
 preferred-citation:
   type: software
   title: "AutoApply: Deterministic Local Web-Interface Comprehension for Job Applications"

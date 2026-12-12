@@ -21,6 +21,9 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 # All references to Playwright classes are replaced by globally cached
 # variables that are populated the first time an adapter is instantiated.
 
+from auto_apply.adapters.secondary.browser.browser_lifecycle import (
+    close_and_reap_driver,
+)
 from auto_apply.domain.models.motion import (
     MotionCapabilities,
     MotionKind,
@@ -264,6 +267,7 @@ class PlaywrightAdapter(BrowserInterface):
         # The browser session's initial pointer position is (0, 0).
         self._cursor_x: int = 0
         self._cursor_y: int = 0
+        self._closed: bool = False
 
     @property
     def framework_name(self) -> str:
@@ -311,14 +315,21 @@ class PlaywrightAdapter(BrowserInterface):
 
     def close(self) -> None:
         """Closes the browser and releases all associated resources."""
-        try:
-            self._browser.close()
-        except Exception as e:
-            logger.warning("Error closing Playwright browser: %s", e)
-        try:
-            self._playwright.stop()
-        except Exception as e:
-            logger.warning("Error stopping Playwright handle: %s", e)
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
+
+        def _shutdown() -> None:
+            try:
+                self._browser.close()
+            except Exception as e:
+                logger.warning("Error closing Playwright browser: %s", e)
+            try:
+                self._playwright.stop()
+            except Exception as e:
+                logger.warning("Error stopping Playwright handle: %s", e)
+
+        close_and_reap_driver(_shutdown, root_pid=None)
 
     def back(self) -> None:
         """Navigates back one step in the browser's history."""

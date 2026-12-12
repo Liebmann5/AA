@@ -109,4 +109,4 @@ benefit of workers, policymakers, and researchers. The platform:
 
 ## Contact
 
-For ethics-related concerns, open an issue on Codeberg with the label `ethics`.
+For ethics-related concerns, open an issue on [GitHub](https://github.com/Liebmann5/AA/issues) (canonical repository; mirror at [Codeberg](https://codeberg.org/Liebmann5/AutoApply)) with the label `ethics`.

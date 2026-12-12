@@ -128,9 +128,10 @@ class SessionPlan(BaseModel):
     # Concurrency
     max_concurrency: int = Field(default=1, ge=1, le=8)
 
-    # Discovery limits
+    # Discovery and application limits (0 = zero applications allowed; never unlimited)
     max_results_per_query: int = Field(default=30, ge=1, le=500)
-    max_applications_per_session: int = Field(default=50, ge=0, le=1000)
+    max_applications_per_session: int = Field(default=25, ge=0, le=1000)
+    daily_application_limit: int = Field(default=50, ge=0, le=10000)
     max_applications_per_company: int = Field(default=3, ge=1, le=20)
 
     # Feature flags
@@ -205,6 +206,7 @@ class SessionPlan(BaseModel):
             max_concurrency=settings.discovery.max_concurrent_sources,
             max_results_per_query=settings.max_discovery_results_per_query,
             max_applications_per_session=settings.max_applications_per_session,
+            daily_application_limit=settings.daily_application_limit,
             max_applications_per_company=settings.max_applications_per_company,
             # The offered flag, not a collection decision — see the field
             # docstring above. Consent is answered by the consent service,

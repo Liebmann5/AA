@@ -170,12 +170,8 @@ def test_hexagonal_import_boundaries():
     """Enforce import-direction rules: domain → domain only; application → domain only;
     adapters → domain only; infrastructure may import anything.
 
-    This test is **expected to FAIL** right now because of two known violations:
-      - application/services/session_controller.py imports a concrete adapter directly
-      - application/services/mathematical_web_analyzer.py imports a concrete adapter directly
-
-    These will be fixed in a follow-up task.  Once those two files are corrected the
-    test should pass cleanly (no other violations are expected).
+    Passes across the current source tree; remaining adapter-to-infrastructure
+    and direct OS/network I/O tightenings are tracked in Slice 2.
 
     Relative imports are resolved and TYPE_CHECKING blocks are **not** excluded —
     they represent real coupling at type‑check/IDE time.

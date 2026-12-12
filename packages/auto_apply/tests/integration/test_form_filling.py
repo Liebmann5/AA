@@ -210,29 +210,18 @@ class TestBrowserFormFilling:
     @pytest.fixture(scope="class")
     @classmethod
     def driver(cls):
-        """Create a Selenium Chrome driver pointing at the mock fixture."""
-        try:
-            from selenium import webdriver
-            from selenium.webdriver.chrome.options import Options
-        except ImportError:
-            pytest.skip("Selenium not installed")
+        """Create a managed Selenium Chrome driver pointing at the mock fixture."""
+        import importlib.util
+        from pathlib import Path
 
-        opts = Options()
-        opts.add_argument("--headless=new")
-        opts.add_argument("--no-sandbox")
-        opts.add_argument("--disable-dev-shm-usage")
-
-        try:
-            driver = webdriver.Chrome(options=opts)
-        except Exception as exc:
-            pytest.skip(f"Cannot create Chrome driver: {exc}")
-
+        shared_path = Path(__file__).parent / "result_lists" / "conftest.py"
+        spec = importlib.util.spec_from_file_location("_rl_managed_chrome", shared_path)
+        assert spec is not None and spec.loader is not None
+        shared = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(shared)
+        driver = shared.start_managed_chrome()
         yield driver
-
-        try:
-            driver.quit()
-        except Exception:
-            pass
+        driver.quit()
 
     def test_navigate_to_mock_form(self, driver, mock_job):
         """Browser can load the mock form fixture."""
