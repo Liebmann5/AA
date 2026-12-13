@@ -1,8 +1,8 @@
 ---
 title: Project Status
 status: reviewed
-last_verified: 2026-12-06
-verified_against: "suite 3948 passed / 28 skipped / 1 xfailed on Windows (work/side-task Slice 1); live runs 2026-11-26"
+last_verified: 2026-12-13
+verified_against: "suite 3950 passed / 28 skipped / 1 xfailed on Windows; live runs 2026-12-12"
 audience: everyone
 ---
 
@@ -13,7 +13,7 @@ is asserted here and nowhere else. If another document contradicts this one,
 this one is right and the other is a defect — please
 [report it](https://github.com/Liebmann5/AA/issues/new?template=documentation.yml).
 
-**Last verified:** 2026-12-06 · **Commit:** `work/side-task` Slice 1 after `7e3f52d`
+**Last verified:** 2026-12-13 · **Branch:** `work/side-task`
 
 ---
 
@@ -163,9 +163,9 @@ a defect in that document.**
 
 | Gate | State |
 | --- | --- |
-| Test suite | **3948 passed, 28 skipped, 1 xfailed** |
+| Test suite | **3950 passed, 28 skipped, 1 xfailed** |
 | `ruff check src --select F821` | Clean |
-| `mypy src/auto_apply` | Clean across 417 files |
+| `mypy src/auto_apply` | Clean across 380 files |
 | `mypy --explicit-package-bases tests` | Clean |
 | CI matrix | `{ubuntu, windows, macos}` × `{3.10, 3.11, 3.12, 3.13, 3.14, 3.15}` (18 legs) |
 | CI blocking since | 2026-09-05 |

@@ -968,7 +968,11 @@ class AutoApplyApp(tk.Tk):
 
     def _export_profile_dialog(self) -> None:
         """Export the active profile as plaintext JSON outside the repository tree."""
-        if self.controller is None or self.profile is None:
+        if self.profile is None:
+            messagebox.showinfo(
+                "No profile loaded",
+                "Load or create a profile before exporting.",
+            )
             return
         default_export_dir = USER_DATA_DIR / "exports"
         try:
@@ -994,7 +998,7 @@ class AutoApplyApp(tk.Tk):
         if not confirmed:
             return
         try:
-            path = self.controller.export_profile(
+            path = self._repo.export_profile(
                 self.profile.profile_name, Path(directory)
             )
             messagebox.showinfo(

@@ -1001,10 +1001,11 @@ def test_l10_profile_export_defaults_outside_repo_and_warns_plaintext(
     monkeypatch.setattr(app_mod.messagebox, "showinfo", _fake_showinfo)
 
     profile = UserProfile.model_validate(_minimal_profile_dict())
-    fake_controller = SimpleNamespace(export_profile=_fake_export_profile)
+    fake_repo = SimpleNamespace(export_profile=_fake_export_profile)
 
     app_instance = app_mod.AutoApplyApp.__new__(app_mod.AutoApplyApp)
-    app_instance.controller = fake_controller  # type: ignore[assignment]
+    app_instance._repo = fake_repo  # type: ignore[assignment]
+    app_instance.controller = None
     app_instance.profile = profile
 
     # 1. Declining the plaintext warning aborts before export_profile is called.
