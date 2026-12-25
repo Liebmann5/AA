@@ -374,8 +374,7 @@ class AgentOrchestrator:
 
         # Log immediate zero-cap / already-reached application ceilings upfront
         # when this session's execution mode includes applications.
-        session_plan = getattr(self, "session_plan", None)
-        if session_plan is not None and session_plan.execution_mode.includes_application:
+        if self.session_plan.execution_mode.includes_application:
             self._daily_cap_reached()
             if self._session_cap_reached():
                 self._log_session_cap_reached()

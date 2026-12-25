@@ -1,48 +1,46 @@
 """Single-source wording for the lifecycle surfaces (install / uninstall).
 
-Both surfaces — adapters/primary/cli/lifecycle_screen.py and
-adapters/primary/gui/lifecycle_window.py — read every group title, choice,
+Both surfaces — `adapters/primary/cli/lifecycle_screen.py` and
+`adapters/primary/gui/lifecycle_window.py` — read every group title, choice,
 label, default, order and confirmation token from here, and render the plan,
 the research notice and both reports through the formatters below. A parity
-pin (tests/adapters/test_lifecycle_parity.py) fails if either surface
+pin (`tests/adapters/test_lifecycle_parity.py`) fails if either surface
 carries its own copy.
 
-This module lives in the APPLICATION layer, not the domain: the formatters
-need UninstallPlan/InstallPlan, and a domain module importing application
-models would be an upward import the boundary pins forbid. The choice
-arithmetic itself is pure and pinned.
+Pure domain service: depends strictly on `domain/models/lifecycle.py` with
+zero OS probes, zero filesystem I/O, and zero UI toolkit imports.
 """
+
 from __future__ import annotations
 
 from enum import Enum, auto
 
-from auto_apply.application.services.install.engine import (
+from auto_apply.domain.models.lifecycle import (
     EXTRA_ORDER,
-    InstallEngine,
-    InstallPlan,
-    InstallReport,
-    extra_support,
-)
-from auto_apply.application.services.uninstall.model import (
     GROUP_AA,
     GROUP_INSTALL,
     GROUP_PREEXISTING,
     GROUP_RESEARCH,
     PROMISE_TEXT,
+    InstallPlan,
+    InstallReport,
     RetentionHold,
     UninstallPlan,
     UninstallReport,
+    extra_support,
 )
 
 __all__ = [
     "CHOICE_KEYS",
     "CHOICE_LABELS",
+    "CHOICE_TO_ACTION",
     "CONFIRM_DELETE",
     "CONFIRM_UNINSTALL",
     "GROUP_ORDER",
     "GROUP_TITLES",
     "PROMISE_TEXT",
     "ResearchChoice",
+    "extras_for_display",
     "format_choice_menu_lines",
     "format_install_plan_lines",
     "format_install_report_lines",
@@ -50,8 +48,6 @@ __all__ = [
     "format_report_lines",
     "format_research_notice_lines",
     "format_size",
-    "current_macos_version",
-    "extras_for_display",
     "install_action_label",
     "research_choices",
 ]
@@ -98,7 +94,7 @@ CHOICE_KEYS: dict[str, ResearchChoice] = {
     "d": ResearchChoice.DELETE,
 }
 
-#: ResearchChoice → the action string UninstallDecision.research expects.
+#: ResearchChoice -> the action string UninstallDecision.research expects.
 CHOICE_TO_ACTION: dict[ResearchChoice, str | None] = {
     ResearchChoice.KEEP_IN_PLACE: None,  # engine default: keep-in-place
     ResearchChoice.MOVE: "keep",
@@ -112,10 +108,7 @@ def research_choices(hold_active: bool) -> tuple[ResearchChoice, ...]:
 
     Under a retention hold the surfaces offer KEEP_IN_PLACE and EXPORT only:
     DELETE is the thing the hold exists to forbid, and MOVE would relocate
-    data the researcher's protocol expects to find in place. The ENGINE is
-    deliberately more permissive (a scripted --research-keep under a hold
-    still works); the surfaces are conservative. Both surfaces read this —
-    that is what makes them identical.
+    data the researcher's protocol expects to find in place.
     """
     if hold_active:
         return (ResearchChoice.KEEP_IN_PLACE, ResearchChoice.EXPORT)
@@ -259,14 +252,6 @@ def extras_for_display(
     macos_version: tuple[int, int] | None,
     python_version: tuple[int, int] | None = None,
 ) -> list[tuple[str, bool, str]]:
-    """(name, installable, plain-words reason) in the engine's canonical
-    order — the GUI checkbutton row and the CLI's --extra share the one
-    table through here."""
+    """`(name, installable, plain-words reason)` in canonical order."""
     table = extra_support(system, machine, macos_version, python_version=python_version)
     return [(name, *table[name]) for name in EXTRA_ORDER if name in table]
-
-
-def current_macos_version() -> tuple[int, int] | None:
-    """The running machine's macOS version, or None — delegated so the GUI
-    never imports the engine module for a static helper."""
-    return InstallEngine._macos_version()

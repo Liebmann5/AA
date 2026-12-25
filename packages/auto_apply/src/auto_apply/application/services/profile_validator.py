@@ -76,11 +76,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# The name of the bundled template profile as it appears in PROFILES_DIR.
-# Defined here — and only here — so consumers (the GUI bootstrap) never
-# need to repeat the literal.
-TEMPLATE_PROFILE_NAME: str = "default_profile"
-
 # ---------------------------------------------------------------------------
 # Template contamination machinery
 # ---------------------------------------------------------------------------

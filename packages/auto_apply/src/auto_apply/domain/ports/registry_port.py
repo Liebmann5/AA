@@ -69,6 +69,10 @@ class RegistryPort(Protocol):
         """Return the detected environment capabilities snapshot."""
         ...
 
+    def get_allowed_browsers(self) -> list[str]:
+        """Return the list of browsers allowed in the current environment."""
+        ...
+
     def apply_config_override(self, key: str, value: Any) -> None:
         """Apply a single enforcement override to the effective configuration.
 

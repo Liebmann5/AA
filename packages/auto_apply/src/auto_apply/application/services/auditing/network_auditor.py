@@ -1,39 +1,41 @@
 """Audits network compliance, connectivity, and identity.
 
-This module inspects the network layer to verify that the bot is compliant with
-robots.txt, is using the expected IP address (proxy check), and respects throttling
-rules."""
+Outbound IP resolution is injected from `adapters/secondary/network/http_probes.py`
+via `composition_root` so this application-layer module imports zero HTTP client
+libraries directly.
+"""
+
+from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
-import requests
-
 logger = logging.getLogger(__name__)
+
+_default_ip_resolver: Callable[[], str] | None = None
+
+
+def set_default_ip_resolver(resolver: Callable[[], str] | None) -> None:
+    """Register the external-IP probe callable wired by `composition_root`."""
+    global _default_ip_resolver  # noqa: PLW0603
+    _default_ip_resolver = resolver
 
 
 class NetworkAuditor:
     """Inspects network configuration and compliance."""
 
-    def __init__(self, throttler=None):
-        """Initialize with an optional throttler dependency.
-
-        Args:
-            throttler: An object providing is_allowed(url) and get_configured_delay(url).
-                       If None, compliance checks are skipped (assume allowed).
-        """
+    def __init__(
+        self,
+        throttler: Any = None,
+        *,
+        ip_resolver: Callable[[], str] | None = None,
+    ) -> None:
         self.throttler = throttler
+        self._ip_resolver = ip_resolver
 
     def check_url_compliance(self, url: str) -> dict[str, Any]:
-        """Checks if a URL passes compliance rules and snapshots network identity.
-
-        Args:
-            url (str): The target URL to check.
-
-        Returns:
-            Dict[str, Any]: A dictionary containing compliance status, detected IP,
-                            and throttling configuration.
-        """
+        """Check if a URL passes compliance rules and snapshot network identity."""
         is_allowed = True
         configured_delay = 0.0
         if self.throttler:
@@ -41,12 +43,12 @@ class NetworkAuditor:
             configured_delay = self.throttler.get_configured_delay(url)
 
         detected_ip = "Unknown"
-        try:
-            response = requests.get("https://api.ipify.org?format=json", timeout=3)
-            if response.status_code == 200:
-                detected_ip = response.json().get("ip")
-        except Exception as e:
-            logger.debug(f"NetworkAudit: Could not resolve external IP: {e}")
+        resolver = self._ip_resolver or _default_ip_resolver
+        if resolver is not None:
+            try:
+                detected_ip = resolver() or "Unknown"
+            except Exception as exc:
+                logger.debug("NetworkAudit: Could not resolve external IP: %s", exc)
 
         proxy_configured = False
 
@@ -55,5 +57,5 @@ class NetworkAuditor:
             "robots_txt_allowed": is_allowed,
             "crawl_delay_seconds": configured_delay,
             "external_ip": detected_ip,
-            "proxy_active_in_config": proxy_configured
+            "proxy_active_in_config": proxy_configured,
         }

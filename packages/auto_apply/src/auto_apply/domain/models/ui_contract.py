@@ -704,13 +704,23 @@ VET_OUTCOME_OPTIONS: tuple[tuple[str, SessionExecutionMode], ...] = (
 )
 
 
+#: Canonical default execution mode for each EntryPoint — the menu default in
+#: `outcome_options_for_entry` and the legacy dict mode-label translation.
+ENTRY_TO_EXECUTION_MODE: dict[EntryPoint, SessionExecutionMode] = {
+    EntryPoint.SEARCH: SessionExecutionMode.FULL_PIPELINE,
+    EntryPoint.DIRECT_URLS: SessionExecutionMode.APPLY_ONLY,
+    EntryPoint.VET_URLS: SessionExecutionMode.VET_AND_APPLY,
+    EntryPoint.COMPANY_PAGES: SessionExecutionMode.FULL_PIPELINE,
+}
+
+
 def outcome_options_for_entry(
     entry: EntryPoint,
 ) -> tuple[tuple[str, SessionExecutionMode], ...]:
     """The exit-axis options for an entry point, in menu order.
 
     The first entry is the menu default and MUST equal
-    ``_LEGACY_ENTRY_TO_EXECUTION_MODE[entry]`` (locked by a guard pin in
+    ``ENTRY_TO_EXECUTION_MODE[entry]`` (locked by a guard pin in
     tests/adapters/test_gui_wizard.py) — the menu default and the legacy
     meaning of the entry label are the same fact, so they are pinned to
     stay equal rather than trusted to stay equal.

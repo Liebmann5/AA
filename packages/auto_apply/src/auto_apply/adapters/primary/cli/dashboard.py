@@ -64,15 +64,15 @@ import os
 import sys
 import time
 
-from auto_apply.application.services.accessibility import get_a11y_config
-from auto_apply.application.services.i18n import get_text, option_label
 from auto_apply.domain.models.ui_contract import (
     ApprovalRequest,
     SessionEventRecord,
     activity_new,
     format_activity_line,
-
 )
+from auto_apply.domain.ports.app_services_port import SessionHandlePort
+from auto_apply.domain.presentation.accessibility import get_a11y_config
+from auto_apply.domain.presentation.i18n import get_text, option_label
 
 # How many stream lines a TTY frame shows. A rolling window, re-rendered
 # every frame — no diff state needed on the TTY path.
@@ -98,7 +98,7 @@ class CLIDashboard:
     REFRESH_INTERVAL: float = 1.0
     NON_TTY_STATUS_INTERVAL: float = 10.0
 
-    def __init__(self, controller) -> None:
+    def __init__(self, controller: SessionHandlePort) -> None:
         """Initializes the dashboard.
 
         Args:

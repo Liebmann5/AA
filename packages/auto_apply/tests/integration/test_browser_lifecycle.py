@@ -259,11 +259,6 @@ class TestCLIPathReleasesController:
 
         controller = MagicMock(name="controller")
         controller.initialize_session.return_value = 1
-        monkeypatch.setattr(
-            startup_module,
-            "build_session_controller",
-            lambda profile, profile_repo=None: controller,
-        )
 
         class FakeDashboard:
             def __init__(self, ctrl):
@@ -274,8 +269,13 @@ class TestCLIPathReleasesController:
 
         monkeypatch.setattr(startup_module, "CLIDashboard", FakeDashboard)
 
+        services = MagicMock(name="app_services")
+        services.profile_repo = repo
+        services.create_profile_repo.return_value = repo
+        services.build_session.return_value = controller
+
         cli = startup_module.CLIStartup(
-            profile_repo_factory=lambda **kwargs: repo,
+            app_services=services,
             profile_override="test-profile",
         )
         with pytest.raises(SystemExit):

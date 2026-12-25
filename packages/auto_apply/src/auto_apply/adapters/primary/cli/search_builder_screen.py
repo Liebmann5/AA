@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import webbrowser
 
-from auto_apply.application.services.i18n import get_text
 from auto_apply.domain.models.search_query import (
     build_request,
     describe_request,
@@ -23,7 +22,8 @@ from auto_apply.domain.models.search_query import (
     platform_display_text,
     resolve_and_remember,
 )
-from auto_apply.infrastructure.composition_root import build_query_builder
+from auto_apply.domain.ports.app_services_port import QueryBuilderPort
+from auto_apply.domain.presentation.i18n import get_text
 
 __all__ = ["run_search"]
 
@@ -270,15 +270,14 @@ def _recent(service) -> int:
     return 0
 
 
-def run_search(args, *, profile=None, builder=None) -> int:
+def run_search(args, *, builder: QueryBuilderPort) -> int:
     """Run the search builder. Returns the exit code.
 
     Args:
         args: the parsed CLI arguments (the --search-* flags).
-        profile: the profile one-click defaults are read from (read-only).
-        builder: a query-builder service; built pre-session when omitted.
+        builder: injected QueryBuilderPort service.
     """
-    service = builder if builder is not None else build_query_builder(profile)
+    service = builder
     try:
         if args.search_clear_recent:
             service.clear_recent_queries()

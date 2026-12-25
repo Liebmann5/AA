@@ -40,6 +40,7 @@ from typing import Any
 
 from auto_apply.adapters.primary.gui.scrolling import ScrolledText
 from auto_apply.domain.config import RESEARCH_DB_PATH
+from auto_apply.domain.ports.app_services_port import ResearchServicesPort
 from auto_apply.domain.ports.research_consent_port import (
     PageCopiesDialog,
     PageCopiesState,
@@ -50,10 +51,6 @@ from auto_apply.domain.ports.research_consent_port import (
     WithdrawalResult,
 )
 from auto_apply.domain.services import research_consent_wording as _wording
-from auto_apply.infrastructure.composition_root import (
-    export_research_bundle,
-    research_public_key_fingerprint,
-)
 
 __all__ = [
     "ResearchAction",
@@ -227,9 +224,10 @@ class ResearchWindow(tk.Toplevel):
     """The research-consent window: status, the scrollable text area, and
     one row of action buttons rebuilt per view."""
 
-    def __init__(self, parent: tk.Misc, consent: ResearchConsentPort) -> None:
+    def __init__(self, parent: tk.Misc, research: ResearchServicesPort) -> None:
         super().__init__(parent)
-        self._service = consent
+        self._research = research
+        self._service: ResearchConsentPort = research.consent
         self._rendered_version: str | None = None
 
         self.title("Research")
@@ -307,7 +305,7 @@ class ResearchWindow(tk.Toplevel):
         self._status_var.set(
             "\n".join(
                 status_lines(status)
-                + [_wording.public_key_line(research_public_key_fingerprint())]
+                + [_wording.public_key_line(self._research.public_key_fingerprint())]
             )
         )
         self._set_text(
@@ -458,7 +456,7 @@ class ResearchWindow(tk.Toplevel):
             )
             return
         try:
-            result = export_research_bundle("csv")
+            result = self._research.export_bundle("csv")
         except Exception as exc:  # noqa: BLE001 — ExportError lives in a
             # secondary adapter this primary adapter may not import.
             messagebox.showerror("Export failed", str(exc), parent=self)

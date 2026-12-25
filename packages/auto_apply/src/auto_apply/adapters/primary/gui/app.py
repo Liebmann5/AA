@@ -82,7 +82,7 @@ import tkinter as tk
 from collections.abc import Callable
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -94,14 +94,8 @@ from auto_apply.adapters.primary.gui.search_window import SearchBuilderWindow
 from auto_apply.adapters.primary.gui.settings_editor import SettingsEditor
 from auto_apply.adapters.primary.gui.strings import get_strings, locale_text
 from auto_apply.adapters.primary.gui.wizard import SessionConfigWizard as GUIWizard
-from auto_apply.application.services.answer_settings import (
-    save_answer_settings,
-    timing_choices,
-    trust_choices,
-)
-from auto_apply.application.services.profile_validator import TEMPLATE_PROFILE_NAME
-from auto_apply.application.services.ui_schema import UIField, build_ui_schema
 from auto_apply.domain.config import USER_DATA_DIR
+from auto_apply.domain.constants import TEMPLATE_PROFILE_NAME
 from auto_apply.domain.models.profile import UserProfile, make_portable_path
 from auto_apply.domain.models.ui_contract import (
     SessionHistoryEntry,
@@ -109,16 +103,15 @@ from auto_apply.domain.models.ui_contract import (
     SessionSummary,
     format_discovery_outcome_lines,
 )
+from auto_apply.domain.ports.app_services_port import AppServices, SessionHandlePort
 from auto_apply.domain.ports.profile_repository_port import ProfileRepositoryPort
-from auto_apply.infrastructure.composition_root import (
-    build_query_builder,
-    build_research_consent,
-    build_search_plan_preview,
+from auto_apply.domain.ports.registry_port import RegistryPort
+from auto_apply.domain.presentation.answer_settings import (
+    save_answer_settings,
+    timing_choices,
+    trust_choices,
 )
-
-if TYPE_CHECKING:
-    from auto_apply.application.services.session_controller import SessionController
-    from auto_apply.infrastructure.composition_root import CapabilitiesRegistry
+from auto_apply.domain.presentation.ui_schema import UIField, build_ui_schema
 
 logger = logging.getLogger(__name__)
 
@@ -320,23 +313,6 @@ def _format_seconds(total: float) -> str:
 # MAIN APPLICATION
 # ═════════════════════════════════════════════════════════════════════════════
 
-class _ControllerFactory(Protocol):
-    """The shape of ``composition_root.build_session_controller``.
-
-    A bare ``Callable[[UserProfile], SessionController]`` declared one
-    positional argument, so mypy rejected the ``profile_repo=`` keyword the
-    call site has always passed and the factory has always accepted
-    (``composition_root.build_session_controller(profile, profile_repo=None)``).
-    A Protocol keeps that keyword type-checked instead of erasing the
-    signature with ``Callable[..., SessionController]``.
-    """
-
-    def __call__(
-        self,
-        profile: "UserProfile",
-        profile_repo: "ProfileRepositoryPort | None" = None,
-    ) -> "SessionController": ...
-
 
 class AutoApplyApp(tk.Tk):
     """The root window handling the application lifecycle and view switching.
@@ -350,13 +326,8 @@ class AutoApplyApp(tk.Tk):
         6. Results       ->
         7. _on_close     -> Graceful shutdown.
 
-    The only backend dependency is SessionController. All orchestrator
-    interaction happens through the controller.
-
     Args:
-        build_registry: Factory for CapabilitiesRegistry from a UserProfile.
-        create_controller: Factory for SessionController from a UserProfile.
-        profile_repo: ProfileRepositoryPort for loading/saving profiles.
+        app_services: Top-level AppServices driving facade.
         profile_override: Optional profile name or path to load directly,
             skipping the onboarding and profile selection flows.  Set by
             the ``--profile`` CLI flag in ``main.py``.
@@ -366,22 +337,19 @@ class AutoApplyApp(tk.Tk):
 
     def __init__(
         self,
-        build_registry: "Callable[[UserProfile], CapabilitiesRegistry]",
-        create_controller: "_ControllerFactory",
-        profile_repo: ProfileRepositoryPort,
+        app_services: AppServices,
         profile_override: str | None = None,
     ) -> None:
         super().__init__()
 
-        self._build_registry = build_registry
-        self._create_controller = create_controller
-        self._repo = profile_repo
+        self._services = app_services
+        self._repo: ProfileRepositoryPort = app_services.profile_repo
         self._profile_override = profile_override
         self._strings = get_strings()
 
         self.profile: UserProfile | None = None
-        self.controller: SessionController | None = None
-        self.registry: CapabilitiesRegistry | None = None
+        self.controller: SessionHandlePort | None = None
+        self.registry: RegistryPort | None = None
 
         self.title(self._strings.get("app_title", "AutoApply"))
         self.geometry("900x700")
@@ -750,7 +718,7 @@ class AutoApplyApp(tk.Tk):
                 raise ValueError(f"Profile '{profile_name}' could not be loaded.")
 
             # Pass the validated object, not a file‑path.
-            self.registry = self._build_registry(loaded_profile)
+            self.registry = self._services.build_registry(loaded_profile)
             self.profile = self.registry.get_active_profile()
 
         except Exception as exc:
@@ -803,7 +771,7 @@ class AutoApplyApp(tk.Tk):
         def _on_save():
             # Rebuild the registry so effective_config reflects saved changes.
             # Only the UserProfile object is needed; no file‑path is required.
-            self.registry = self._build_registry(profile)
+            self.registry = self._services.build_registry(profile)
             self.profile = self.registry.get_active_profile()
             logger.info("Settings saved — registry rebuilt")
 
@@ -811,7 +779,7 @@ class AutoApplyApp(tk.Tk):
         try:
             if self.registry is not None and self.profile is not None:
                 vocabulary = (
-                    build_query_builder(self.profile).automation_platform_vocabulary()
+                    self._services.build_query_builder(self.profile).automation_platform_vocabulary()
                 )
         except Exception as exc:  # noqa: BLE001 — the editor must still open
             logger.warning("Settings: platform vocabulary unavailable: %s", exc)
@@ -832,16 +800,14 @@ class AutoApplyApp(tk.Tk):
         before any profile or session exists (S6). During a session the
         window uses the controller's consent instance (the one the
         session's observer registered with); before or between sessions it
-        builds the pre-session service. Either is safe: the stop channel is
+        uses the pre-session service. Either is safe: the stop channel is
         process-wide (the S2 fix), so a withdrawal stops the running
         observer regardless of which instance issues it.
         """
-        consent = None
-        if self.controller is not None:
-            consent = self.controller.research_consent
-        if consent is None:
-            consent = build_research_consent()
-        ResearchWindow(self, consent)
+        research = self._services.research
+        if self.controller is not None and self.controller.research_consent is not None:
+            research = research.with_consent(self.controller.research_consent)
+        ResearchWindow(self, research)
 
     def _open_search_builder(self) -> None:
         """File → Build a Search…: the query-builder window (device-scoped).
@@ -856,7 +822,7 @@ class AutoApplyApp(tk.Tk):
         if self.controller is not None and self.controller.query_builder is not None:
             builder = self.controller
         if builder is None:
-            builder = build_query_builder(self.profile)
+            builder = self._services.build_query_builder(self.profile)
         strings = get_strings()
         SearchBuilderWindow(
             self, builder, translate=lambda key: strings.get(key) or locale_text(key)
@@ -867,12 +833,12 @@ class AutoApplyApp(tk.Tk):
     # =====================================================================
     # Both are ALWAYS enabled, like Research…: they are device-scoped and
     # work before any profile or session exists. Both delegate to the same
-    # engines the CLI uses, through the same composition-root helpers; every
+    # engines the CLI uses, through the injected AppServices facade; every
     # word they show comes from lifecycle_wording.py (the parity pin holds
     # the two surfaces together).
 
     def _open_install(self) -> None:
-        """File → Install / Repair…: the GUI surface for the turn-2 engine.
+        """File → Install / Repair…: the GUI surface for managed installation.
 
         Managed run: repairs the current root. Development run: offers a
         managed install using THIS checkout as the source (recorded
@@ -889,10 +855,6 @@ class AutoApplyApp(tk.Tk):
             get_install_root,
             get_run_mode,
         )
-        from auto_apply.infrastructure.composition_root import (  # noqa: PLC0415
-            InstallEnvironment,
-            load_pins,
-        )
 
         if IS_FROZEN:
             messagebox.showinfo(
@@ -901,27 +863,24 @@ class AutoApplyApp(tk.Tk):
                 parent=self,
             )
             return
+        managed_root = os.environ.get("AA_MANAGED_ROOT")
         try:
-            pins = load_pins()
+            if managed_root:
+                engine = self._services.build_install_engine(root=Path(managed_root))
+            elif get_run_mode() == "development":
+                engine = self._services.build_install_engine(
+                    source=get_install_root(),
+                    project_origin="preexisting",
+                )
+            else:
+                engine = self._services.build_install_engine()
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("Install / Repair", f"Cannot read install pins: {exc}", parent=self)
             return
-        managed_root = os.environ.get("AA_MANAGED_ROOT")
-        if managed_root:
-            env = InstallEnvironment(root=Path(managed_root), pins=pins)
-        elif get_run_mode() == "development":
-            env = InstallEnvironment(
-                root=InstallEnvironment.default_root(),
-                pins=pins,
-                source=get_install_root(),
-                project_origin="preexisting",
-            )
-        else:
-            env = InstallEnvironment(root=InstallEnvironment.default_root(), pins=pins)
-        LifecycleWindow(self, LifecycleMode.INSTALL, install_env=env)
+        LifecycleWindow(self, LifecycleMode.INSTALL, install_engine=engine)
 
     def _open_uninstall(self) -> None:
-        """File → Uninstall…: the GUI surface for the turn-1 engine.
+        """File → Uninstall…: the GUI surface for managed uninstallation.
 
         Warns first when a session is running (the engine stops every AA
         process — that should never be a surprise). After the report, the
@@ -932,16 +891,9 @@ class AutoApplyApp(tk.Tk):
             LifecycleMode,
             LifecycleWindow,
         )
-        from auto_apply.infrastructure.composition_root import (  # noqa: PLC0415
-            UninstallEnvironment,
-            export_research_bundle,
-            verify_research_bundle,
-        )
 
-        def _export_bundle(dest: Path, fmt: str = "csv") -> object:
-            return export_research_bundle(fmt, dest)
-
-        if self.controller is not None and self.controller.is_running:
+        is_running = bool(self.controller is not None and self.controller.is_running)
+        if is_running:
             if not messagebox.askyesno(
                 "Session running",
                 "A session is running. Uninstall will stop it and every other "
@@ -950,15 +902,11 @@ class AutoApplyApp(tk.Tk):
                 default=messagebox.NO,
             ):
                 return
-        env = UninstallEnvironment.from_config(
-            consent_factory=build_research_consent,
-            export_bundle=_export_bundle,
-            verify_bundle=verify_research_bundle,
-        )
+        engine = self._services.build_uninstall_engine(is_session_running=is_running)
         LifecycleWindow(
             self,
             LifecycleMode.UNINSTALL,
-            uninstall_env=env,
+            uninstall_engine=engine,
             on_close_app=self._on_close,
         )
 
@@ -1076,15 +1024,15 @@ class AutoApplyApp(tk.Tk):
                 locked_platforms = tuple(locked)
             else:
                 platforms_vocabulary = (
-                    build_query_builder(self.profile).automation_platform_vocabulary()
+                    self._services.build_query_builder(self.profile).automation_platform_vocabulary()
                 )
             registry = self.registry
             profile = self.profile
-
-            def preview_factory(request):  # noqa: E731
-                return build_search_plan_preview(
-                    profile, request, registry=registry
-                )
+            if profile is not None:
+                def preview_factory(request):  # noqa: E731
+                    return self._services.build_search_plan_preview(
+                        profile, request, registry=registry
+                    )
 
         except Exception as exc:
             logger.warning(
@@ -1153,8 +1101,8 @@ class AutoApplyApp(tk.Tk):
             self.controller = None
 
         try:
-            # 1. Build controller (this builds CapabilitiesRegistry internally).
-            self.controller = self._create_controller(self.profile, profile_repo=self._repo)
+            # 1. Build controller through AppServices.
+            self.controller = self._services.build_session(self.profile, profile_repo=self._repo)
 
             # Custody menu items become available now that a controller exists.
             self._file_menu.entryconfig("Session History…", state=tk.NORMAL)

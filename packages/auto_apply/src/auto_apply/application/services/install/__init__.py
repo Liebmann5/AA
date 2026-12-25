@@ -6,8 +6,6 @@ from auto_apply.application.services.install.bootstrap_pins import (
 from auto_apply.application.services.install.engine import (
     InstallEngine,
     InstallEnvironment,
-    InstallError,
-    extra_support,
 )
 from auto_apply.application.services.install.manifest import (
     InstallManifest,
@@ -19,9 +17,7 @@ __all__ = [
     "DEFAULT_PINS_PATH",
     "InstallEngine",
     "InstallEnvironment",
-    "InstallError",
     "InstallManifest",
-    "extra_support",
     "load_manifest",
     "load_pins",
     "write_manifest",

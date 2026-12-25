@@ -25,19 +25,18 @@ from enum import Enum, auto
 from pathlib import Path
 from tkinter import filedialog, ttk
 from auto_apply.adapters.primary.gui.scrolling import ScrolledText
-
-from auto_apply.infrastructure.composition_root import (
-    InstallEngine,
-    InstallEnvironment,
+from auto_apply.domain.models.lifecycle import (
     InstallError,
     ResearchDecision,
     UninstallDecision,
-    UninstallEngine,
-    UninstallEnvironment,
     UninstallRefused,
     UninstallReport,
-    lifecycle_wording as _w,
 )
+from auto_apply.domain.ports.app_services_port import (
+    InstallEnginePort,
+    UninstallEnginePort,
+)
+from auto_apply.domain.services import lifecycle_wording as _w
 
 __all__ = ["LifecycleMode", "LifecycleWindow", "research_choice_labels"]
 
@@ -60,18 +59,18 @@ class LifecycleWindow(tk.Toplevel):
         parent: tk.Misc,
         mode: LifecycleMode,
         *,
-        uninstall_env: UninstallEnvironment | None = None,
-        install_env: InstallEnvironment | None = None,
+        uninstall_engine: UninstallEnginePort | None = None,
+        install_engine: InstallEnginePort | None = None,
         on_close_app=None,
     ) -> None:
         super().__init__(parent)
-        if mode is LifecycleMode.UNINSTALL and uninstall_env is None:
-            raise ValueError("uninstall_env is required for UNINSTALL mode")
-        if mode is LifecycleMode.INSTALL and install_env is None:
-            raise ValueError("install_env is required for INSTALL mode")
+        if mode is LifecycleMode.UNINSTALL and uninstall_engine is None:
+            raise ValueError("uninstall_engine is required for UNINSTALL mode")
+        if mode is LifecycleMode.INSTALL and install_engine is None:
+            raise ValueError("install_engine is required for INSTALL mode")
         self._mode = mode
-        self._uninstall_env = uninstall_env
-        self._install_env = install_env
+        self._u_engine = uninstall_engine
+        self._i_engine = install_engine
         self._on_close_app = on_close_app
         self._report: UninstallReport | None = None  # set after a successful uninstall
 
@@ -173,10 +172,8 @@ class LifecycleWindow(tk.Toplevel):
     # ── uninstall ────────────────────────────────────────────────────────
 
     def _u_show_plan(self) -> None:
-        env = self._uninstall_env
-        assert env is not None  # enforced by __init__ for UNINSTALL mode
-        engine = UninstallEngine(env)
-        self._u_engine = engine
+        engine = self._u_engine
+        assert engine is not None  # enforced by __init__ for UNINSTALL mode
         plan = engine.build_plan()
         self._u_plan = plan
         lines = _w.format_plan_lines(plan)
@@ -285,11 +282,11 @@ class LifecycleWindow(tk.Toplevel):
         self._clear_form()
         self._clear_buttons()
         self._set_text("Working…\n")
-        env = self._uninstall_env
-        assert env is not None  # enforced by __init__ for UNINSTALL mode
-        env.progress = self._progress
+        engine = self._u_engine
+        assert engine is not None  # enforced by __init__ for UNINSTALL mode
+        engine.env.progress = self._progress
         try:
-            report = self._u_engine.execute(
+            report = engine.execute(
                 plan,
                 UninstallDecision(
                     confirm=True, research=ResearchDecision(action=action, dest=dest)
@@ -304,10 +301,9 @@ class LifecycleWindow(tk.Toplevel):
     # ── install ──────────────────────────────────────────────────────────
 
     def _i_show_consent(self) -> None:
-        env = self._install_env
-        assert env is not None  # enforced by __init__ for INSTALL mode
-        engine = InstallEngine(env)
-        self._i_engine = engine
+        engine = self._i_engine
+        assert engine is not None  # enforced by __init__ for INSTALL mode
+        env = engine.env
         try:
             plan = engine.build_plan()
         except InstallError as exc:
@@ -321,7 +317,7 @@ class LifecycleWindow(tk.Toplevel):
         )
         self._clear_form()
         extras = _w.extras_for_display(
-            env.system, env.machine, _w.current_macos_version(), python_version=sys.version_info[:2]
+            env.system, env.machine, engine.macos_version(), python_version=sys.version_info[:2]
         )
         row = 0
         ttk.Label(self._form, text="Optional extras (only what this machine can install):").grid(
@@ -346,8 +342,9 @@ class LifecycleWindow(tk.Toplevel):
         self._add_button("Cancel", self._cancel)
 
     def _i_run(self) -> None:
-        env = self._install_env
-        assert env is not None  # enforced by __init__ for INSTALL mode
+        engine = self._i_engine
+        assert engine is not None  # enforced by __init__ for INSTALL mode
+        env = engine.env
         env.extras = tuple(name for name, var in self._extra_vars.items() if var.get())
         # The explicit "Download and install" click IS the consent the
         # engine's structural gate requires — the screen just showed exactly
@@ -358,7 +355,7 @@ class LifecycleWindow(tk.Toplevel):
         self._clear_buttons()
         self._set_text("Working…\n")
         try:
-            report = self._i_engine.execute(self._i_plan)
+            report = engine.execute(self._i_plan)
         except InstallError as exc:
             self._fatal(f"Install failed: {exc}")
             return

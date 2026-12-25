@@ -27,8 +27,6 @@ from auto_apply.application.services.install import engine as install_engine
 from auto_apply.application.services.install.engine import (
     InstallEngine,
     InstallEnvironment,
-    InstallError,
-    extra_support,
 )
 from auto_apply.application.services.install.manifest import (
     load_manifest,
@@ -38,9 +36,11 @@ from auto_apply.application.services.uninstall.engine import (
     UninstallEngine,
     UninstallEnvironment,
 )
-from auto_apply.application.services.uninstall.model import (
+from auto_apply.domain.models.lifecycle import (
     GROUP_INSTALL,
+    InstallError,
     UninstallDecision,
+    extra_support,
 )
 
 

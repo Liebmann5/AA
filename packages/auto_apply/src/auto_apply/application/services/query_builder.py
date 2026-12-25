@@ -43,7 +43,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from auto_apply.application.services.i18n import get_text
+from auto_apply.domain.presentation.i18n import get_text
 from auto_apply.domain.config import USER_DATA_DIR
 from auto_apply.domain.exceptions import QueryBuilderError
 from auto_apply.domain.models.search_query import (

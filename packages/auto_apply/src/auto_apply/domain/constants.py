@@ -146,3 +146,6 @@ CURRENT_PAGE_COPIES_VERSION: str = "1.1"
 # into retained or exported research data (OHRP 2010 withdrawal guidance:
 # document the withdrawal — never into a place the uninstall claims is gone).
 WITHDRAWAL_NOTICE_FILENAME: str = "aa_withdrawal_notice.json"
+
+# Bundled template profile stem in PROFILES_DIR — never loaded as a real person.
+TEMPLATE_PROFILE_NAME: str = "default_profile"

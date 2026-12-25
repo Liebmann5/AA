@@ -2,11 +2,11 @@
 
 Pin labels (honest, per standing method):
   A  TEETH (source-level) — en_core_web_sm must not appear as a quoted model
-     name anywhere in text_matching.py. Pre-stage it appears in both
-     load-order tuples -> fails.
+     name anywhere in text_matching.py or spacy_nlp_adapter.py. Pre-stage it
+     appears in both load-order tuples -> fails.
   B  TEETH (mock-level) — a model that loads with n_keys == 0 must be
      REJECTED, not adopted. Pre-stage it is accepted (has_vector is the wrong
-     check), so matcher._nlp is not None -> fails.
+     check), so adapter._nlp is not None -> fails.
   E  TEETH (ordering) — prefer_small must try md first and must never load
      sm. Pre-stage the low-resource order is (sm, md, lg): sm loads first and
      is accepted -> fails.
@@ -15,15 +15,20 @@ Pin labels (honest, per standing method):
   D  BEHAVIOUR-PRESERVING — no spaCy at all keeps the difflib path and its
      exact similarity values, identically on both trees.
 
-The fakes emulate only what _initialize_engine touches: spacy.load() and
-vocab.vectors.n_keys. No real spaCy install is needed to run these.
+The fakes emulate only what SpacyNLPAdapter._initialize touches: spacy.load()
+and vocab.vectors.n_keys. No real spaCy install is needed to run these.
 """
 from __future__ import annotations
 
 import logging
 from pathlib import Path
 
+import auto_apply.adapters.secondary.nlp.spacy_nlp_adapter as nlp_mod
 import auto_apply.application.services.text_matching as tm
+from auto_apply.adapters.secondary.nlp.spacy_nlp_adapter import (
+    RuleBasedNLPAdapter,
+    SpacyNLPAdapter,
+)
 from auto_apply.application.services.text_matching import TextMatcher
 
 
@@ -63,28 +68,29 @@ class _FakeSpacy:
 # --------------------------------------------------------------------------
 
 def test_sm_model_is_not_in_any_load_order() -> None:
-    src = Path(tm.__file__).read_text(encoding="utf-8")
-    assert '"en_core_web_sm"' not in src and "'en_core_web_sm'" not in src, (
-        "en_core_web_sm is still present as a loadable model in "
-        "text_matching.py — it ships no word vectors and inflates "
-        "similarity scores (CB-4)"
-    )
+    for mod in (tm, nlp_mod):
+        src = Path(mod.__file__).read_text(encoding="utf-8")
+        assert '"en_core_web_sm"' not in src and "'en_core_web_sm'" not in src, (
+            f"en_core_web_sm is still present as a loadable model in "
+            f"{mod.__name__} — it ships no word vectors and inflates "
+            f"similarity scores (CB-4)"
+        )
 
 
 # --------------------------------------------------------------------------
 # Pin B (TEETH): vector-less model is rejected; honest Tier 2 is logged
 # --------------------------------------------------------------------------
 
-def test_vectorless_model_is_rejected_and_tier2_logged(monkeypatch, caplog) -> None:
+def test_vectorless_model_is_rejected_and_tier2_logged(caplog) -> None:
     fake = _FakeSpacy({"en_core_web_lg": 0, "en_core_web_md": 0})
-    monkeypatch.setattr(tm, "_spacy", fake)
 
     with caplog.at_level(
         logging.INFO, logger="auto_apply.application.services.text_matching"
     ):
-        matcher = TextMatcher()
+        adapter = SpacyNLPAdapter(spacy_module=fake)
+        matcher = TextMatcher(nlp_engine=adapter)
 
-    assert matcher._nlp is None, (
+    assert adapter._nlp is None, (
         "a model with vocab.vectors.n_keys == 0 was adopted as the engine — "
         "the load-time guard is still checking the wrong thing"
     )
@@ -99,7 +105,7 @@ def test_vectorless_model_is_rejected_and_tier2_logged(monkeypatch, caplog) -> N
 # Pin E (TEETH): prefer_small tries md first and never touches sm
 # --------------------------------------------------------------------------
 
-def test_prefer_small_tries_md_first_and_never_loads_sm(monkeypatch) -> None:
+def test_prefer_small_tries_md_first_and_never_loads_sm() -> None:
     fake = _FakeSpacy(
         {
             "en_core_web_md": 400_000,
@@ -107,9 +113,9 @@ def test_prefer_small_tries_md_first_and_never_loads_sm(monkeypatch) -> None:
             "en_core_web_sm": 0,
         }
     )
-    monkeypatch.setattr(tm, "_spacy", fake)
 
-    TextMatcher(prefer_small=True)
+    adapter = SpacyNLPAdapter(prefer_small=True, spacy_module=fake)
+    TextMatcher(prefer_small=True, nlp_engine=adapter)
 
     assert fake.loaded[0] == "en_core_web_md", (
         f"low-resource sessions must try md first; got order {fake.loaded}"
@@ -123,14 +129,14 @@ def test_prefer_small_tries_md_first_and_never_loads_sm(monkeypatch) -> None:
 # Pin C (BEHAVIOUR-PRESERVING): vector-bearing model loads and is used
 # --------------------------------------------------------------------------
 
-def test_vector_bearing_model_is_accepted(monkeypatch) -> None:
+def test_vector_bearing_model_is_accepted() -> None:
     fake = _FakeSpacy({"en_core_web_lg": 500_000, "en_core_web_md": 400_000})
-    monkeypatch.setattr(tm, "_spacy", fake)
 
-    matcher = TextMatcher()
+    adapter = SpacyNLPAdapter(spacy_module=fake)
+    matcher = TextMatcher(nlp_engine=adapter)
 
-    assert matcher._nlp is not None
-    assert matcher._engine_type == "spacy_lg"
+    assert adapter._nlp is not None
+    assert matcher.engine_type == "spacy_lg"
     assert fake.loaded == ["en_core_web_lg"], (
         "the first qualifying model must win; no further loads should happen"
     )
@@ -140,11 +146,10 @@ def test_vector_bearing_model_is_accepted(monkeypatch) -> None:
 # Pin D (BEHAVIOUR-PRESERVING): no spaCy -> difflib, values unchanged
 # --------------------------------------------------------------------------
 
-def test_no_spacy_falls_back_to_difflib_unchanged(monkeypatch) -> None:
-    monkeypatch.setattr(tm, "_spacy", None)
+def test_no_spacy_falls_back_to_difflib_unchanged() -> None:
+    matcher = TextMatcher(nlp_engine=RuleBasedNLPAdapter())
 
-    matcher = TextMatcher()
-
-    assert matcher._nlp is None
+    assert matcher.engine_type == "basic"
+    assert matcher.vectors_verified is False
     assert matcher.get_similarity("python engineer", "python engineer") == 1.0
     assert matcher.get_similarity("python", "java") < 1.0

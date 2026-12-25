@@ -20,7 +20,7 @@ import logging
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from auto_apply.application.services.i18n import configure_locale
+from auto_apply.domain.presentation.i18n import configure_locale
 from auto_apply.application.services.mathematical_web_analyzer import MathematicalWebAnalyzer
 from auto_apply.domain.config import (
     DB_PATH,
@@ -52,40 +52,28 @@ from auto_apply.infrastructure.browser_lease_manager import BrowserLeaseManager
 from auto_apply.adapters.secondary.browser.selenium_provider import SeleniumProvider
 from auto_apply.adapters.secondary.browser.playwright_provider import PlaywrightProvider
 
-# ── Lifecycle re-exports (the primary adapters' sanctioned route) ─────────
-# The research-consent precedent: primary adapters never import application
-# services directly; they take these names from the wiring layer (the reach
-# pin in tests/architecture/test_safety_pins.py holds that inventory).
-from auto_apply.application.services import lifecycle_wording
-from auto_apply.application.services.install.bootstrap_pins import load_pins
-from auto_apply.application.services.install.engine import (
-    InstallEngine,
-    InstallEnvironment,
-    InstallError,
-)
-from auto_apply.application.services.uninstall.engine import (
-    UninstallEngine,
-    UninstallEnvironment,
-    UninstallRefused,
-)
-from auto_apply.application.services.uninstall.model import (
-    ResearchDecision,
-    UninstallDecision,
-    UninstallReport,
-)
-
 if TYPE_CHECKING:
     from auto_apply.domain.models.ui_contract import (
         SearchPlanPreview,
         SessionRequest,
     )
     from auto_apply.application.agent.orchestrator import AgentOrchestrator
-    #from auto_apply.application.agent.task_kernel import TaskKernel
     from auto_apply.domain.models.profile import UserProfile
     from auto_apply.application.services.research_consent import ResearchConsentManager
+    from auto_apply.domain.ports.app_services_port import (
+        AppServices,
+        InstallEnginePort,
+        QueryBuilderPort,
+        ResearchServicesPort,
+        SessionHandlePort,
+        UninstallEnginePort,
+    )
+    from auto_apply.domain.ports.nlp_engine_port import NLPEnginePort
     from auto_apply.domain.ports.page_copy_port import PageCopierPort
     from auto_apply.application.services.session_controller import SessionController
     from auto_apply.domain.ports.profile_repository_port import ProfileRepositoryPort
+    from auto_apply.domain.ports.registry_port import RegistryPort
+    from auto_apply.domain.ports.research_consent_port import ResearchConsentPort
     from auto_apply.application.services.instance_registry import InstanceRegistry
     from auto_apply.application.services.data_processing.submit_intent_journal import (
         SubmitIntentJournal,
@@ -102,15 +90,9 @@ if TYPE_CHECKING:
 # Re-export so existing callers don't break.
 __all__ = [
     "CapabilitiesRegistry",
-    "InstallEngine",
-    "InstallEnvironment",
-    "InstallError",
-    "ResearchDecision",
-    "UninstallDecision",
-    "UninstallEngine",
-    "UninstallEnvironment",
-    "UninstallRefused",
-    "UninstallReport",
+    "ConcreteAppServices",
+    "ConcreteResearchServices",
+    "build_app_services",
     "build_orchestrator",
     "build_page_copier",
     "build_query_builder",
@@ -119,14 +101,73 @@ __all__ = [
     "build_session",
     "build_session_controller",
     "export_research_bundle",
-    "lifecycle_wording",
-    "load_pins",
     "research_public_key_fingerprint",
     "run_replay",
     "verify_research_bundle",
 ]
 
 logger = logging.getLogger(__name__)
+
+
+def _build_default_nlp_engine(prefer_small: bool) -> "NLPEnginePort":
+    """Lazily resolve the SpaCy or rule-based NLP adapter on first TextMatcher use."""
+    from auto_apply.adapters.secondary.nlp.spacy_nlp_adapter import (  # noqa: PLC0415
+        build_nlp_engine,
+    )
+
+    return build_nlp_engine(prefer_small=prefer_small)
+
+
+def _wire_default_secondary_adapters() -> None:
+    """Register process-default secondary adapters for application I/O seams."""
+    from auto_apply.adapters.secondary.network.http_probes import (  # noqa: PLC0415
+        download_url_to_file,
+        head_probe_url,
+        resolve_external_ip,
+    )
+    from auto_apply.adapters.secondary.os.file_lock_adapter import (  # noqa: PLC0415
+        OSFileLockAdapter,
+        windows_onedrive_registry_roots,
+    )
+    from auto_apply.adapters.secondary.os.platform_inspector import (  # noqa: PLC0415
+        PlatformInspector,
+    )
+    from auto_apply.adapters.secondary.os.subprocess_runner import (  # noqa: PLC0415
+        SubprocessRunnerAdapter,
+    )
+    from auto_apply.application.services.auditing.network_auditor import (  # noqa: PLC0415
+        set_default_ip_resolver,
+    )
+    from auto_apply.application.services.install.engine import (  # noqa: PLC0415
+        set_default_install_io,
+    )
+    from auto_apply.application.services.instance_registry import (  # noqa: PLC0415
+        set_default_host_resolver,
+    )
+    from auto_apply.application.services.profile_lock import (  # noqa: PLC0415
+        set_default_lock_backend,
+    )
+    from auto_apply.application.services.session_controller import (  # noqa: PLC0415
+        set_default_connectivity_probe,
+    )
+    from auto_apply.application.services.text_matching import (  # noqa: PLC0415
+        set_default_nlp_factory,
+    )
+    from auto_apply.application.services.uninstall.finisher import (  # noqa: PLC0415
+        set_default_process_runner,
+    )
+
+    runner = SubprocessRunnerAdapter()
+    set_default_lock_backend(OSFileLockAdapter(), windows_onedrive_registry_roots)
+    set_default_install_io(process_runner=runner, downloader=download_url_to_file)
+    set_default_process_runner(runner)
+    set_default_host_resolver(PlatformInspector.hostname)
+    set_default_nlp_factory(_build_default_nlp_engine)
+    set_default_ip_resolver(resolve_external_ip)
+    set_default_connectivity_probe(head_probe_url)
+
+
+_wire_default_secondary_adapters()
 
 # --------------------------------------------------------------------------
 # CONSTANTS
@@ -1871,17 +1912,17 @@ def _refuse_no_browser(registry: CapabilitiesRegistry, cascade: BrowserCascade) 
 
 def configure_accessibility_presentation(registry: Any = None) -> None:
     """Configure how AA's own windows present themselves to the person
-    (``application/services/accessibility.py``), from the one resolved
+    (``domain/presentation/accessibility.py``), from the one resolved
     ``accessibility`` section plus the run's signals (``AA_SCREEN_READER``,
     the OS screen-reader hint — ``infrastructure/os_accessibility.py``).
 
     Called with no registry before any profile exists (the CLI's first
     question), and again when the session's registry is built.
     """
-    from auto_apply.application.services.accessibility import (  # noqa: PLC0415
+    from auto_apply.domain.presentation.accessibility import (  # noqa: PLC0415
         configure_accessibility,
     )
-    from auto_apply.application.services.i18n import (  # noqa: PLC0415
+    from auto_apply.domain.presentation.i18n import (  # noqa: PLC0415
         RTL_LANGUAGES,
         current_language,
     )
@@ -1915,7 +1956,7 @@ def build_query_builder(profile: "UserProfile | None" = None) -> "QueryBuilderSe
     text, never as raw keys, whether or not a session is running. It logs
     one INFO line ("Locale configured") the first time it runs.
     """
-    from auto_apply.application.services.i18n import configure_locale  # noqa: PLC0415
+    from auto_apply.domain.presentation.i18n import configure_locale  # noqa: PLC0415
     from auto_apply.application.services.query_builder import QueryBuilderService  # noqa: PLC0415
     from auto_apply.adapters.secondary.discovery.search_surface_registry import (  # noqa: PLC0415
         list_surface_names,
@@ -1934,7 +1975,7 @@ def build_query_builder(profile: "UserProfile | None" = None) -> "QueryBuilderSe
 def build_search_plan_preview(
     profile: "UserProfile",
     request: "SessionRequest",
-    registry: CapabilitiesRegistry | None = None,
+    registry: "CapabilitiesRegistry | RegistryPort | None" = None,
 ) -> "SearchPlanPreview":
     """Build the pre-session plan preview for both surfaces.
 
@@ -2116,6 +2157,7 @@ def build_session_controller(
     # cover a killed process (SIGKILL, Task Manager, power loss); nothing
     # in-process can.
     _register_exit_shutdown(controller, instances=instances)
+    logger.info("AppServices session controller ready")
 
     return controller
 
@@ -2158,3 +2200,178 @@ def build_session(master_password: str | None = None):
         install_root=get_install_root(),
     )
     return ProfileRepository(master_password=master_password)
+
+
+class ConcreteResearchServices:
+    """Concrete implementation of `ResearchServicesPort` wired to secondary adapters."""
+
+    def __init__(self, consent: "ResearchConsentPort | None" = None) -> None:
+        self._consent = consent
+
+    @property
+    def consent(self) -> "ResearchConsentPort":
+        """Return the active session consent port, or a pre-session consent manager."""
+        if self._consent is not None:
+            return self._consent
+        return build_research_consent()
+
+    def with_consent(self, consent: "ResearchConsentPort") -> "ResearchServicesPort":
+        """Return a view bound to an active session's consent instance."""
+        return ConcreteResearchServices(consent=consent)
+
+    def export_bundle(self, fmt: str = "csv", export_root: Path | None = None) -> "ExportResult":
+        """Export the research database into a verifiable bundle."""
+        return export_research_bundle(fmt=fmt, export_root=export_root)
+
+    def verify_bundle(self, bundle_dir: Path) -> "VerifyResult":
+        """Verify an exported research bundle directory offline."""
+        return verify_research_bundle(bundle_dir)
+
+    def public_key_fingerprint(self) -> str | None:
+        """Return the SHA-256 hex fingerprint of the provenance public key, or None."""
+        return research_public_key_fingerprint()
+
+
+class ConcreteAppServices:
+    """Concrete implementation of `AppServices` injected into CLI and GUI entry points."""
+
+    def __init__(
+        self,
+        profile_repo: "ProfileRepositoryPort | None" = None,
+        research: "ResearchServicesPort | None" = None,
+    ) -> None:
+        self._profile_repo = profile_repo
+        self._research: ResearchServicesPort = (
+            research if research is not None else ConcreteResearchServices()
+        )
+
+    @property
+    def profile_repo(self) -> "ProfileRepositoryPort":
+        """Return the active profile repository, bootstrapping it lazily if needed."""
+        if self._profile_repo is None:
+            self._profile_repo = build_session()
+        return self._profile_repo
+
+    @property
+    def research(self) -> "ResearchServicesPort":
+        """Return pre-session research consent, export, and verification services."""
+        return self._research
+
+    def create_profile_repo(
+        self,
+        master_password: str | None = None,
+    ) -> "ProfileRepositoryPort":
+        """Build or re-open the profile repository with an optional master password."""
+        self._profile_repo = build_session(master_password=master_password)
+        return self._profile_repo
+
+    def build_registry(self, profile: "UserProfile") -> "RegistryPort":
+        """Build the capabilities and policy registry for *profile*."""
+        return CapabilitiesRegistry.build(user_profile=profile)
+
+    def build_session(
+        self,
+        profile: "UserProfile",
+        profile_repo: "ProfileRepositoryPort | None" = None,
+    ) -> "SessionHandlePort":
+        """Build a fully wired session controller for *profile*."""
+        repo = profile_repo if profile_repo is not None else self._profile_repo
+        return build_session_controller(profile, profile_repo=repo)
+
+    def build_query_builder(
+        self,
+        profile: "UserProfile | None" = None,
+    ) -> "QueryBuilderPort":
+        """Build the pre-session query builder service."""
+        return build_query_builder(profile)
+
+    def build_search_plan_preview(
+        self,
+        profile: "UserProfile",
+        request: "SessionRequest",
+        registry: "RegistryPort | None" = None,
+    ) -> "SearchPlanPreview":
+        """Compute an offline search-plan preview for *profile* and *request*."""
+        return build_search_plan_preview(profile, request, registry=registry)
+
+    def configure_accessibility(
+        self,
+        registry: "RegistryPort | None" = None,
+    ) -> None:
+        """Configure session accessibility presentation from resolved settings."""
+        configure_accessibility_presentation(registry)
+
+    def build_install_engine(
+        self,
+        *,
+        root: Path | None = None,
+        source: Path | None = None,
+        project_origin: str = "aa",
+        offline: bool = False,
+        shortcut: bool = False,
+        extras: tuple[str, ...] = (),
+        python_request: str | None = None,
+    ) -> "InstallEnginePort":
+        """Prepare a managed-install engine instance."""
+        from auto_apply.application.services.install.bootstrap_pins import (  # noqa: PLC0415
+            load_pins,
+        )
+        from auto_apply.application.services.install.engine import (  # noqa: PLC0415
+            InstallEngine,
+            InstallEnvironment,
+        )
+
+        pins = load_pins()
+        env = InstallEnvironment(
+            root=root if root is not None else InstallEnvironment.default_root(),
+            pins=pins,
+            source=source,
+            project_origin=project_origin,
+            offline=offline,
+            shortcut=shortcut,
+            extras=extras,
+            python_request=python_request,
+        )
+        return InstallEngine(env)
+
+    def build_uninstall_engine(
+        self,
+        *,
+        is_session_running: bool = False,
+    ) -> "UninstallEnginePort":
+        """Prepare an uninstall engine instance over the resolved environment."""
+        _ = is_session_running
+        from auto_apply.application.services.uninstall.engine import (  # noqa: PLC0415
+            UninstallEngine,
+            UninstallEnvironment,
+        )
+        from auto_apply.domain import config as cfg  # noqa: PLC0415
+
+        def _export_bundle(dest: Path, fmt: str = "csv") -> object:
+            return export_research_bundle(fmt, dest)
+
+        env = UninstallEnvironment.from_config(
+            consent_factory=build_research_consent,
+            export_bundle=_export_bundle,
+            verify_bundle=verify_research_bundle,
+        )
+        if USER_DATA_DIR != cfg.USER_DATA_DIR:
+            env.data_root = USER_DATA_DIR
+            env.ledger_path = USER_DATA_DIR / "footprint_ledger.jsonl"
+            env.instances_dir = USER_DATA_DIR / "instances"
+            env.research_dir = USER_DATA_DIR / "research"
+            env.research_db = USER_DATA_DIR / "research" / cfg.RESEARCH_DB_PATH.name
+            env.consent_db = USER_DATA_DIR / "research_consent.db"
+            env.provenance_key = USER_DATA_DIR / "provenance_key.pem"
+            env.research_salt = USER_DATA_DIR / "research_salt.txt"
+            env.page_copies_dir = USER_DATA_DIR / "research" / "page_copies"
+            env.hold_path = USER_DATA_DIR / "research_retention.json"
+            env.browser_profile_dir = USER_DATA_DIR / "cache" / "chromium_profile"
+        return UninstallEngine(env)
+
+
+def build_app_services(
+    profile_repo: "ProfileRepositoryPort | None" = None,
+) -> "AppServices":
+    """Construct the top-level `AppServices` facade for CLI and GUI entry points."""
+    return ConcreteAppServices(profile_repo=profile_repo)

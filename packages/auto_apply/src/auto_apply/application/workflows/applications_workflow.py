@@ -82,7 +82,7 @@ from auto_apply.application.services.company_batch_scheduler import (
     CompanyBatchScheduler,
 )
 from auto_apply.application.services.hitl_gate import ask_gate
-from auto_apply.application.services.i18n import get_text
+from auto_apply.domain.presentation.i18n import get_text
 from auto_apply.application.services.data_processing.submit_intent_journal import (
     JOURNAL_UNAVAILABLE,
     ArmRefused,

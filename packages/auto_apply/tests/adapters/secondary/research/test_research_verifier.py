@@ -87,7 +87,7 @@ def test_a_clean_bundle_verifies(tmp_path, monkeypatch, capsys) -> None:
     result = verify_bundle(bundle)
     assert result.ok, _failures(result)
     assert result.fingerprint
-    assert run_verify_research(bundle) == 0
+    assert run_verify_research(bundle, verifier=verify_bundle) == 0
     out = capsys.readouterr().out
     assert "Result: OK" in out
     assert "not checked" in out
@@ -181,9 +181,9 @@ def test_an_edited_index_fails_the_bundle_signature(tmp_path, monkeypatch) -> No
 
 def test_not_a_bundle_folder_exit_codes(tmp_path, capsys) -> None:
     """COVERAGE: missing folder -> 2; a folder with no index.json -> 1."""
-    assert run_verify_research(tmp_path / "nope") == 2
+    assert run_verify_research(tmp_path / "nope", verifier=verify_bundle) == 2
     (tmp_path / "empty").mkdir()
-    assert run_verify_research(tmp_path / "empty") == 1
+    assert run_verify_research(tmp_path / "empty", verifier=verify_bundle) == 1
     assert "index.json" in capsys.readouterr().out
 
 
@@ -213,7 +213,7 @@ def test_a_declared_unsigned_bundle_is_reported_not_failed(
     assert verified.ok, _failures(verified)
     assert not verified.signed
     assert any("unsigned" in note.lower() for note in verified.notes)
-    assert run_verify_research(result.directory) == 0
+    assert run_verify_research(result.directory, verifier=verify_bundle) == 0
     assert "UNSIGNED" in capsys.readouterr().out
 
 

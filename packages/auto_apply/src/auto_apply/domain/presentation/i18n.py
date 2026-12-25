@@ -1,54 +1,32 @@
-"""Internationalization (i18n) and localization (l10n) infrastructure.
+"""Internationalization (i18n) and localization (l10n) presentation vocabulary.
 
-This module is the single source of truth for all user-facing text in AA.
-Every string the user sees — whether in the GUI, CLI, log output, or
-session report — originates from this module. Nothing else in the codebase
-contains hardcoded user-facing strings.
+Single source of truth for user-facing translated strings, currency formatting,
+date formatting, number formatting, and RTL direction across CLI, GUI, and
+application workflows. Contains zero UI toolkit dependencies.
 
-Design Philosophy:
-    AA is a global tool. Language, currency, date format, number format,
-    and text direction (LTR/RTL) are all first-class configuration axes.
-    The user's locale is auto-detected at startup and can be overridden
-    in settings. All locale data is resolved through this module.
-
-How It Works:
-    1. At startup, detect_locale() reads the OS locale.
-    2. The user can override via settings (preferred_language, preferred_currency).
-    3. get_text(key) returns the localized string for the active locale.
-    4. format_currency(amount) returns a locale-appropriate currency string.
-    5. format_date(dt) returns a locale-appropriate date string.
-
-Adding a New Language:
-    1. Create a new JSON file in resources/locales/<lang_code>.json
-    2. Copy en.json as a template.
-    3. Translate all values (keys stay in English).
-    4. The new language is automatically available — no code changes needed.
-
-Thread Safety:
-    The locale registry is set once at startup and is read-only after that.
-    All public functions are safe to call from any thread.
-
-Example:
-    >>> from auto_apply.application.services.i18n import get_text, format_currency
-    >>> get_text("session.starting")
-    'Starting job hunt session...'
-    >>> format_currency(75000, "salary")
-    '$75,000'
+OS locale probing and locale-bundle loading are injectable via
+`set_locale_hooks` (wired from `composition_root`), falling back to packaged
+`auto_apply.resources.locales` resources (or an explicit `locales_dir`) and
+stdlib `locale.getlocale()` when invoked standalone in unit tests.
 """
 
-# Layer: application
-# Depends on: domain
+from __future__ import annotations
 
 import json
 import locale
 import logging
+from collections.abc import Callable
 from datetime import datetime
+from importlib import resources as importlib_resources
 from pathlib import Path
 from typing import Any
 
 from auto_apply.domain.services.locale_normalization import normalize_locale
 
 logger = logging.getLogger(__name__)
+
+BundleLoaderFn = Callable[[str], dict[str, str] | None]
+OSLocaleDetectorFn = Callable[[], str | None]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -81,7 +59,6 @@ CURRENCY_CONFIG: dict[str, dict[str, Any]] = {
     "EGP": {"symbol": "E£", "name": "Egyptian Pound",   "decimal_places": 2, "symbol_before": True,  "thousands_sep": ",", "decimal_sep": "."},  # noqa: E501
 }
 
-# Maps OS locale prefixes to default currency codes.
 LOCALE_TO_CURRENCY: dict[str, str] = {
     "en_US": "USD", "en_GB": "GBP", "en_CA": "CAD", "en_AU": "AUD",
     "en_IN": "INR", "en_ZA": "ZAR", "en_NG": "NGN", "en_PH": "PHP",
@@ -92,10 +69,8 @@ LOCALE_TO_CURRENCY: dict[str, str] = {
     "tr": "TRY",  "ar_AE": "AED", "ar_SA": "SAR", "ar_EG": "EGP",
 }
 
-# Languages with right-to-left text direction.
 RTL_LANGUAGES = frozenset({"ar", "he", "fa", "ur"})
 
-# Maps language codes to their native display names for the settings UI.
 LANGUAGE_DISPLAY_NAMES: dict[str, str] = {
     "en": "English",         "es": "Español",          "fr": "Français",
     "de": "Deutsch",         "it": "Italiano",         "pt": "Português",
@@ -112,9 +87,20 @@ LANGUAGE_DISPLAY_NAMES: dict[str, str] = {
 }
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Locale State (set once at startup, read-only after)
-# ─────────────────────────────────────────────────────────────────────────────
+_bundle_loader_hook: BundleLoaderFn | None = None
+_os_locale_detector_hook: OSLocaleDetectorFn | None = None
+
+
+def set_locale_hooks(
+    *,
+    bundle_loader: BundleLoaderFn | None = None,
+    os_locale_detector: OSLocaleDetectorFn | None = None,
+) -> None:
+    """Install optional adapter hooks for bundle loading and OS locale reading."""
+    global _bundle_loader_hook, _os_locale_detector_hook  # noqa: PLW0603
+    _bundle_loader_hook = bundle_loader
+    _os_locale_detector_hook = os_locale_detector
+
 
 class _LocaleState:
     """Singleton holding the active locale configuration for this session."""
@@ -134,45 +120,22 @@ class _LocaleState:
         country: str | None = None,
         currency: str | None = None,
         locales_dir: Path | None = None,
+        *,
+        bundle_loader: BundleLoaderFn | None = None,
+        os_locale_detector: OSLocaleDetectorFn | None = None,
     ) -> None:
-        """Configures the locale state for this session.
-
-        Called once at startup by SessionController. After this call,
-        all get_text() and format_*() calls use the configured locale.
-
-        Idempotency: repeated bare calls (every get_strings() invocation is
-        one) used to re-run detection and re-log "Locale configured" — the
-        measured source of three configurations in the first 13 seconds of a
-        run. A no-arg call after any successful configuration is a no-op:
-        no re-detection, no file re-reads, no duplicate log line. An explicit
-        language/country/currency always applies.
-
-        Args:
-            language: ISO 639-1 language code (e.g., "en", "es", "ja").
-                If None, auto-detected from the OS. Any other value is
-                normalised through domain.services.locale_normalization —
-                an unrecognised value (e.g. the string "None" from a
-                hand-edited profile) is treated as unset and detected,
-                never fabricated into a lookup for locales/<garbage>.json.
-            country: ISO 3166-1 country code (e.g., "US", "GB", "JP").
-                If None, auto-detected from the OS.
-            currency: ISO 4217 currency code (e.g., "USD", "GBP").
-                If None, inferred from language + country.
-            locales_dir: Path to the directory containing locale JSON files.
-                If None, uses the default resources/locales/ directory.
-        """
+        """Configure the locale state for this session."""
         if (
             self._configured
             and locales_dir is None
             and language is None
             and country is None
             and currency is None
+            and bundle_loader is None
+            and os_locale_detector is None
         ):
             return
 
-        # Normalise an explicit language value through the same ISO
-        # normaliser the OS-detection path uses, so "en-US", "English" and
-        # "en" resolve identically here and in every other caller.
         if language is not None:
             explicit = normalize_locale(language)
             if explicit is None:
@@ -188,7 +151,9 @@ class _LocaleState:
                     country = explicit[1]
 
         if language is None or country is None:
-            detected_lang, detected_country = detect_locale()
+            detected_lang, detected_country = detect_locale(
+                os_locale_detector=os_locale_detector
+            )
             language = language or detected_lang
             country = country or detected_country
 
@@ -196,7 +161,6 @@ class _LocaleState:
         self.country_code = (country or "US").upper()
         self.is_rtl = self.language_code in RTL_LANGUAGES
 
-        # Resolve currency
         if currency:
             self.currency_code = currency.upper()
         else:
@@ -206,52 +170,68 @@ class _LocaleState:
                 LOCALE_TO_CURRENCY.get(self.language_code, "USD"),
             )
 
-        # Load string bundles
-        if locales_dir is None:
-            locales_dir = Path(__file__).parent.parent.parent / "resources" / "locales"
-
-        self._fallback_strings = _load_string_bundle(locales_dir / "en.json")
-        if self.language_code != "en":
-            bundle_path = locales_dir / f"{self.language_code}.json"
-            if bundle_path.is_file():
-                self._strings = _load_string_bundle(bundle_path)
+        active_loader = bundle_loader or _bundle_loader_hook
+        if locales_dir is not None:
+            self._fallback_strings = _load_string_bundle(locales_dir / "en.json")
+            if self.language_code != "en":
+                bundle_path = locales_dir / f"{self.language_code}.json"
+                if bundle_path.is_file():
+                    self._strings = _load_string_bundle(bundle_path)
+                else:
+                    logger.info(
+                        "No translation file for locale %r — falling back to English",
+                        self.language_code,
+                    )
+                    self._strings = self._fallback_strings
             else:
-                # A valid ISO code with no translation file is a different
-                # fact from an unrecognised OS locale — say so honestly.
-                logger.info(
-                    "No translation file for locale %r — falling back to English",
-                    self.language_code,
-                )
+                self._strings = self._fallback_strings
+        elif active_loader is not None:
+            self._fallback_strings = active_loader("en") or {}
+            if self.language_code != "en":
+                loaded = active_loader(self.language_code)
+                if loaded is not None:
+                    self._strings = loaded
+                else:
+                    logger.info(
+                        "No translation file for locale %r — falling back to English",
+                        self.language_code,
+                    )
+                    self._strings = self._fallback_strings
+            else:
                 self._strings = self._fallback_strings
         else:
-            self._strings = self._fallback_strings
+            self._fallback_strings = _load_packaged_bundle("en") or {}
+            if self.language_code != "en":
+                loaded = _load_packaged_bundle(self.language_code)
+                if loaded is not None:
+                    self._strings = loaded
+                else:
+                    logger.info(
+                        "No translation file for locale %r — falling back to English",
+                        self.language_code,
+                    )
+                    self._strings = self._fallback_strings
+            else:
+                self._strings = self._fallback_strings
 
         self._configured = True
 
         logger.info(
             "Locale configured | lang=%s country=%s currency=%s rtl=%s",
-            self.language_code, self.country_code, self.currency_code, self.is_rtl,
+            self.language_code,
+            self.country_code,
+            self.currency_code,
+            self.is_rtl,
         )
 
     def get_string(self, key: str, **kwargs: Any) -> str:
-        """Returns the localized string for a given key.
-
-        Falls back to English if the key is missing in the active locale.
-        Falls back to the raw key if missing everywhere (prevents crashes
-        from missing translations).
-
-        Args:
-            key: Dot-separated string key (e.g., "session.starting").
-            **kwargs: Format variables to interpolate into the string.
-
-        Returns:
-            The localized, formatted string.
-        """
+        """Return the localized string for *key*."""
         if not self._configured and not self._fallback_strings:
-            # Never configured (a test, a library use, an early error path):
-            # read the English bundle so a key is never shown to a person.
-            # No OS detection here — configure() owns that.
-            self._fallback_strings = _load_string_bundle(_DEFAULT_LOCALES_DIR / "en.json")
+            loader = _bundle_loader_hook
+            self._fallback_strings = (
+                (loader("en") if loader is not None else _load_packaged_bundle("en"))
+                or {}
+            )
         template = self._strings.get(key) or self._fallback_strings.get(key, key)
         try:
             return template.format(**kwargs) if kwargs else template
@@ -268,47 +248,34 @@ _state = _LocaleState()
 # Public API
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 def configure_locale(
     language: str | None = None,
     country: str | None = None,
     currency: str | None = None,
     locales_dir: Path | None = None,
+    *,
+    bundle_loader: BundleLoaderFn | None = None,
+    os_locale_detector: OSLocaleDetectorFn | None = None,
 ) -> None:
-    """Configures the application locale. Call once at startup.
-
-    Args:
-        language: ISO 639-1 language code, or None for auto-detect.
-        country: ISO 3166-1 country code, or None for auto-detect.
-        currency: ISO 4217 currency code, or None for auto-infer.
-        locales_dir: Path to locale JSON files, or None for default.
-    """
-    _state.configure(language, country, currency, locales_dir)
+    """Configure the application locale."""
+    _state.configure(
+        language,
+        country,
+        currency,
+        locales_dir,
+        bundle_loader=bundle_loader,
+        os_locale_detector=os_locale_detector,
+    )
 
 
 def get_text(key: str, **kwargs: Any) -> str:
-    """Returns the localized string for the given key.
-
-    This is the primary function all UI and CLI code calls to get
-    user-facing text. Never hardcode strings — always use get_text().
-
-    Args:
-        key: Dot-separated key matching a key in the locale JSON.
-        **kwargs: Named format variables.
-
-    Returns:
-        The localized string with variables interpolated.
-
-    Example:
-        >>> get_text("session.jobs_found", count=42)
-        'Found 42 jobs'
-    """
+    """Return the localized string for *key*."""
     return _state.get_string(key, **kwargs)
 
 
 def get_text_or(key: str, default: str, **kwargs: Any) -> str:
-    """The localized string for ``key``, or ``default`` (formatted the same
-    way) when no bundle has the key — for text that is data, such as an
-    approval option a gate offers, which may have no translation."""
+    """Return the localized string for *key*, or *default* when absent."""
     text = _state.get_string(key, **kwargs)
     if text != key:
         return text
@@ -319,53 +286,33 @@ def get_text_or(key: str, default: str, **kwargs: Any) -> str:
 
 
 def option_label(token: str) -> str:
-    """What a person reads for an approval option. Options are protocol
-    tokens ("done", "skip", "click it"); interfaces show this label and send
-    the token back. A token with no translation is shown as it is (a form's
-    own option, offered by AA's answer-in-AA prompt, is never translated)."""
+    """Return the localized display label for a HITL protocol option token."""
     key = "options." + "_".join(token.strip().lower().split())
     return get_text_or(key, token)
 
 
 def current_language() -> str:
-    """The ISO 639-1 code of the language AA speaks to the person in."""
+    """Return the active ISO 639-1 language code."""
     return _state.language_code
 
 
 def language_name(code: str) -> str:
-    """A language's own name for itself ("Deutsch"), or the code."""
+    """Return a language's native display name, or *code* when unknown."""
     return LANGUAGE_DISPLAY_NAMES.get((code or "").lower(), code)
 
 
 def format_currency(amount: float, salary_context: bool = False) -> str:
-    """Formats a number as a currency string in the active locale.
-
-    Args:
-        amount: The numeric amount.
-        salary_context: If True, formats as a salary (may abbreviate
-            large numbers, e.g., "$75K" in some locales).
-
-    Returns:
-        A locale-appropriate currency string.
-
-    Example:
-        >>> format_currency(75000)
-        '$75,000.00'
-        >>> format_currency(75000, salary_context=True)
-        '$75,000'
-    """
+    """Format *amount* as a currency string in the active locale."""
     config = CURRENCY_CONFIG.get(_state.currency_code, CURRENCY_CONFIG["USD"])
 
     decimal_places = 0 if salary_context else config["decimal_places"]
     if config["decimal_places"] == 0:
         decimal_places = 0
 
-    # Format the number
     abs_amount = abs(amount)
     integer_part = int(abs_amount)
     fractional_part = abs_amount - integer_part
 
-    # Apply thousands separator
     int_str = ""
     s = str(integer_part)
     for i, digit in enumerate(reversed(s)):
@@ -374,7 +321,7 @@ def format_currency(amount: float, salary_context: bool = False) -> str:
         int_str = digit + int_str
 
     if decimal_places > 0:
-        frac_str = f"{fractional_part:.{decimal_places}f}"[2:]  # strip "0."
+        frac_str = f"{fractional_part:.{decimal_places}f}"[2:]
         formatted = f"{int_str}{config['decimal_sep']}{frac_str}"
     else:
         formatted = int_str
@@ -392,33 +339,16 @@ def format_currency(amount: float, salary_context: bool = False) -> str:
 
 
 def format_date(dt: datetime, style: str = "medium") -> str:
-    """Formats a datetime in the active locale's convention.
-
-    Args:
-        dt: The datetime to format.
-        style: "short" (MM/DD), "medium" (Mon DD, YYYY), or "long".
-
-    Returns:
-        A locale-appropriate date string.
-    """
+    """Format *dt* in the active locale's convention."""
     if style == "short":
         return dt.strftime("%m/%d/%Y")
-    elif style == "long":
+    if style == "long":
         return dt.strftime("%B %d, %Y %H:%M:%S")
-    else:
-        return dt.strftime("%b %d, %Y")
+    return dt.strftime("%b %d, %Y")
 
 
 def format_number(value: float, decimal_places: int = 0) -> str:
-    """Formats a number with locale-appropriate separators.
-
-    Args:
-        value: The number to format.
-        decimal_places: Number of decimal places.
-
-    Returns:
-        A formatted number string.
-    """
+    """Format *value* with locale-appropriate separators."""
     config = CURRENCY_CONFIG.get(_state.currency_code, CURRENCY_CONFIG["USD"])
     integer_part = int(abs(value))
     s = str(integer_part)
@@ -439,33 +369,27 @@ def format_number(value: float, decimal_places: int = 0) -> str:
 
 
 def get_active_language() -> str:
-    """Returns the active ISO 639-1 language code."""
+    """Return the active ISO 639-1 language code."""
     return _state.language_code
 
 
 def get_active_currency() -> str:
-    """Returns the active ISO 4217 currency code."""
+    """Return the active ISO 4217 currency code."""
     return _state.currency_code
 
 
 def is_rtl() -> bool:
-    """Returns True if the active language uses right-to-left text."""
+    """Return True if the active language uses right-to-left text."""
     return _state.is_rtl
 
 
 def get_available_languages() -> dict[str, str]:
-    """Returns a dict of available language codes to their native names.
-
-    Used by the settings UI to populate the language selector dropdown.
-    """
+    """Return available language codes mapped to native display names."""
     return dict(LANGUAGE_DISPLAY_NAMES)
 
 
 def get_available_currencies() -> dict[str, str]:
-    """Returns a dict of available currency codes to their display names.
-
-    Used by the settings UI to populate the currency selector dropdown.
-    """
+    """Return available currency codes mapped to display names."""
     return {code: conf["name"] for code, conf in CURRENCY_CONFIG.items()}
 
 
@@ -473,24 +397,19 @@ def get_available_currencies() -> dict[str, str]:
 # Internal Helpers
 # ─────────────────────────────────────────────────────────────────────────────
 
-def detect_locale() -> tuple[str, str]:
-    """Detects the OS locale and returns (language_code, country_code).
 
-    Delegates normalisation to domain.services.locale_normalization — the
-    single answering site for "what locale is this?", shared with the
-    browser providers. Values the OS reports that cannot be mapped to a real
-    ISO code (e.g. the C/POSIX locales, which mean "no locale") fall back to
-    the default WITHOUT fabricating a lookup for a locale file that cannot
-    exist, and the log names what the OS actually reported rather than
-    claiming a locale file is missing — those are different facts.
-
-    Returns:
-        A tuple of (language, country) strings, e.g. ("en", "US").
-        Falls back to ("en", "US") when the OS value is unusable.
-    """
+def detect_locale(
+    *,
+    os_locale_detector: OSLocaleDetectorFn | None = None,
+) -> tuple[str, str]:
+    """Detect the OS locale and return `(language_code, country_code)`."""
+    detector = os_locale_detector or _os_locale_detector_hook
     raw: str | None = None
     try:
-        raw = locale.getlocale()[0]
+        if detector is not None:
+            raw = detector()
+        else:
+            raw = locale.getlocale()[0]
     except Exception:
         raw = None
 
@@ -512,20 +431,25 @@ def detect_locale() -> tuple[str, str]:
     return lang, country or "US"
 
 
+def _load_packaged_bundle(lang_code: str) -> dict[str, str] | None:
+    """Load `resources/locales/<lang_code>.json` via `importlib.resources`,
+    returning `None` when no bundle exists for *lang_code*."""
+    try:
+        pkg = importlib_resources.files("auto_apply.resources.locales")
+        entry = pkg.joinpath(f"{lang_code}.json")
+        if not entry.is_file():
+            return None
+        data = json.loads(entry.read_text(encoding="utf-8"))
+        return _flatten_dict(data)
+    except Exception:
+        fallback_path = _DEFAULT_LOCALES_DIR / f"{lang_code}.json"
+        if not fallback_path.is_file():
+            return None
+        return _load_string_bundle(fallback_path)
+
+
 def _load_string_bundle(path: Path) -> dict[str, str]:
-    """Loads a locale JSON file and flattens it into a dot-keyed dict.
-
-    The JSON file can be nested:
-        {"session": {"starting": "Starting..."}}
-    This becomes:
-        {"session.starting": "Starting..."}
-
-    Args:
-        path: Path to the JSON locale file.
-
-    Returns:
-        A flat dict mapping dot-separated keys to string values.
-    """
+    """Load a locale JSON file and flatten it into a dot-keyed dict."""
     if not path.exists():
         logger.warning("Locale file not found | path=%s", path)
         return {}
@@ -540,8 +464,8 @@ def _load_string_bundle(path: Path) -> dict[str, str]:
 
 
 def _flatten_dict(d: dict, prefix: str = "") -> dict[str, str]:
-    """Recursively flattens a nested dict into dot-separated keys."""
-    result = {}
+    """Recursively flatten a nested dict into dot-separated keys."""
+    result: dict[str, str] = {}
     for key, value in d.items():
         full_key = f"{prefix}.{key}" if prefix else key
         if isinstance(value, dict):

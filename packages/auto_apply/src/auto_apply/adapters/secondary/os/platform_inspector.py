@@ -23,6 +23,7 @@ Example:
 import logging
 import os
 import platform
+import socket
 import sys
 from dataclasses import dataclass
 
@@ -89,6 +90,14 @@ class PlatformInspector:
         )
 
         return snapshot
+
+    @classmethod
+    def hostname(cls) -> str:
+        """Return the host's network name via stdlib `socket.gethostname()`."""
+        try:
+            return socket.gethostname() or "unknown"
+        except Exception:
+            return "unknown"
 
     @classmethod
     def _normalize_os_name(cls) -> str:

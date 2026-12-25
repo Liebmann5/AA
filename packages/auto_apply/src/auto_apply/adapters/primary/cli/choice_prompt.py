@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from auto_apply.application.services.choice_field import (
+from auto_apply.domain.presentation.choice_field import (
     Choice,
     choice_index,
     parse_choice,

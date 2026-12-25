@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from tkinter import ttk
 from typing import Any
 
-from auto_apply.application.services.choice_field import Choice, choice_index
+from auto_apply.domain.presentation.choice_field import Choice, choice_index
 
 
 class ChoiceBox:

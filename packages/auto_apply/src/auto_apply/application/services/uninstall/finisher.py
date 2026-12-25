@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import time
@@ -44,6 +43,15 @@ from auto_apply.application.services.uninstall.scoping import (
     OutOfScopeError,
     require_deletable,
 )
+from auto_apply.domain.ports.process_runner_port import ProcessRunnerPort
+
+_default_process_runner: ProcessRunnerPort | None = None
+
+
+def set_default_process_runner(runner: ProcessRunnerPort | None) -> None:
+    """Register the OS process runner adapter used by `launch_detached`."""
+    global _default_process_runner  # noqa: PLW0603
+    _default_process_runner = runner
 
 PAYLOAD_NAME = "aa_uninstall_payload.json"
 RESULT_NAME = "aa_uninstall_result.json"
@@ -230,7 +238,11 @@ def _aa_process_chain(roots: tuple[Path, ...]) -> list[int]:
 
 
 def _launch_windows_finisher(
-    paths: list[Path], roots: tuple[Path, ...], staging: Path
+    paths: list[Path],
+    roots: tuple[Path, ...],
+    staging: Path,
+    *,
+    runner: ProcessRunnerPort,
 ) -> None:
     import base64  # noqa: PLC0415 - Windows only
 
@@ -238,65 +250,64 @@ def _launch_windows_finisher(
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     system_root = os.environ.get("SystemRoot", r"C:\Windows")
     powershell = Path(system_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    subprocess.Popen(
-        [str(powershell) if powershell.exists() else "powershell.exe",
-         "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-         "-EncodedCommand", encoded],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    runner.launch_detached(
+        [
+            str(powershell) if powershell.exists() else "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            encoded,
+        ],
+        devnull=True,
         close_fds=True,
         cwd=str(staging),  # never a folder being deleted
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        windows_no_window=True,
+        new_process_group=True,
     )
 
 
-def launch_detached(paths: list[Path], allowed_roots: tuple[Path, ...]) -> Path:
+def launch_detached(
+    paths: list[Path],
+    allowed_roots: tuple[Path, ...],
+    *,
+    process_runner: ProcessRunnerPort | None = None,
+) -> Path:
     """Stage a payload in the OS temp dir and re-launch AA detached.
 
     The staging dir is the OS's own temp — the one place outside AA's roots
     a finisher artifact may appear, and the finisher removes it when done
     (or schedules it at reboot).
     """
+    runner = process_runner or _default_process_runner
+    if runner is None:
+        raise RuntimeError("no ProcessRunnerPort wired for finisher.launch_detached")
     staging = Path(tempfile.mkdtemp(prefix="aa_uninstall_"))
     if os.name == "nt":
-        _launch_windows_finisher(paths, allowed_roots, staging)
+        _launch_windows_finisher(paths, allowed_roots, staging, runner=runner)
         return staging
     payload_path = staging / PAYLOAD_NAME
     payload_path.write_bytes(
         json.dumps(build_payload(paths, allowed_roots, os.getpid()), indent=2).encode("utf-8")
     )
     if getattr(sys, "frozen", False):
-        # The frozen exe parses AA's own flags (main.py handles
-        # --finisher-payload before anything else).
         cmd = [sys.executable, "--finisher-payload", str(payload_path)]
     else:
-        # Source and managed mode: sys.executable is the Python interpreter,
-        # which knows no such option (D3, measured: 'unknown option', exit
-        # 2, and the report still claimed a handoff). It must run AA as a
-        # module. In managed mode this interpreter lives inside the root
-        # being deleted: locked on Windows, which the reboot scheduling
-        # below exists for.
         cmd = [sys.executable, "-m", "auto_apply", "--finisher-payload", str(payload_path)]
-    kwargs: dict[str, Any] = {
-        "stdin": subprocess.DEVNULL,
-        "stdout": subprocess.DEVNULL,
-        "stderr": subprocess.DEVNULL,
-        "close_fds": True,
-    }
-    if os.name == "nt":
-        kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
-            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
-        )
-    else:
-        kwargs["start_new_session"] = True
-    # The finisher must write nothing into the folders it is deleting: no
-    # bytecode (the launcher's PYTHONPYCACHEPREFIX points inside the root).
     child_env = dict(os.environ)
     child_env.pop("PYTHONPYCACHEPREFIX", None)
     child_env["PYTHONDONTWRITEBYTECODE"] = "1"
-    subprocess.Popen(cmd, cwd=str(staging), env=child_env, **kwargs)
+    runner.launch_detached(
+        cmd,
+        cwd=str(staging),
+        env=child_env,
+        devnull=True,
+        close_fds=True,
+        windows_detached=True,
+        new_process_group=True,
+        start_new_session=True,
+    )
     return staging
 
 

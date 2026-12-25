@@ -31,7 +31,6 @@ import pytest
 
 from auto_apply.adapters.primary.cli import lifecycle_screen as cli_screen
 from auto_apply.adapters.primary.gui import lifecycle_window as gui_window
-from auto_apply.application.services import lifecycle_wording as _w
 from auto_apply.application.services.install.engine import (
     InstallEngine,
     InstallEnvironment,
@@ -40,7 +39,7 @@ from auto_apply.application.services.uninstall.engine import (
     UninstallEngine,
     UninstallEnvironment,
 )
-from auto_apply.application.services.uninstall.model import (
+from auto_apply.domain.models.lifecycle import (
     GROUP_AA,
     GROUP_INSTALL,
     GROUP_PREEXISTING,
@@ -48,6 +47,7 @@ from auto_apply.application.services.uninstall.model import (
     UninstallPlan,
     UninstallReport,
 )
+from auto_apply.domain.services import lifecycle_wording as _w
 
 _SURFACES = {
     "cli": Path(cli_screen.__file__),
@@ -124,8 +124,9 @@ def _interactive(monkeypatch: pytest.MonkeyPatch, answers: list[str]) -> _Script
 
 def test_both_surfaces_reach_the_engines_through_the_composition_root() -> None:
     """GUARD (parity + the reach pin, D11): both surfaces take the engines
-    and the wording from infrastructure.composition_root — the
-    research-consent precedent — never from application.services directly."""
+    through domain/ports/app_services_port and the wording from
+    domain/services/lifecycle_wording — never from application.services or
+    infrastructure.composition_root directly."""
     for name, path in _SURFACES.items():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         modules = {
@@ -139,11 +140,19 @@ def test_both_surfaces_reach_the_engines_through_the_composition_root() -> None:
             if isinstance(node, ast.ImportFrom) and node.module
             for alias in node.names
         }
-        assert "auto_apply.infrastructure.composition_root" in modules, name
+        assert "auto_apply.domain.ports.app_services_port" in modules, name
+        assert "auto_apply.domain.services.lifecycle_wording" in modules, name
         offenders = sorted(
-            m for m in modules if m.startswith("auto_apply.application.services")
+            m
+            for m in modules
+            if m.startswith(
+                (
+                    "auto_apply.application.",
+                    "auto_apply.infrastructure.",
+                )
+            )
         )
-        assert offenders == [], f"{name} reaches past the composition root: {offenders}"
+        assert offenders == [], f"{name} reaches past domain ports: {offenders}"
         source = path.read_text(encoding="utf-8")
         assert "_w." in source, f"{name} does not use the single wording source"
 
@@ -188,7 +197,7 @@ def test_hold_reduces_choices_identically_on_both_surfaces(
     _seed(env, research=True)
     UninstallEngine(env).write_hold("until-released", "IRB protocol")
     _interactive(monkeypatch, ["UNINSTALL", "k"])
-    code = cli_screen.run_uninstall(env)
+    code = cli_screen.run_uninstall(UninstallEngine(env))
     captured = capsys.readouterr()
     assert code == 0
     assert _w.CHOICE_LABELS[_w.ResearchChoice.KEEP_IN_PLACE] in captured.err
@@ -215,7 +224,7 @@ def test_cli_wrong_token_cancels_and_deletes_nothing(
     env = _env(tmp_path)
     _seed(env)
     _interactive(monkeypatch, ["not-the-token"])
-    code = cli_screen.run_uninstall(env)
+    code = cli_screen.run_uninstall(UninstallEngine(env))
     assert code == 2
     assert (env.data_root / "aa_data.db").exists()
 
@@ -228,7 +237,7 @@ def test_cli_research_menu_offers_all_choices_and_typed_delete_is_required(
     env = _env(tmp_path)
     _seed(env, research=True)
     _interactive(monkeypatch, ["UNINSTALL", "d", "NOPE"])
-    code = cli_screen.run_uninstall(env)
+    code = cli_screen.run_uninstall(UninstallEngine(env))
     captured = capsys.readouterr()
     assert code == 0
     for choice in _w.research_choices(False):
@@ -278,7 +287,7 @@ def test_cli_conversation_goes_to_stderr_and_the_report_to_stdout(
     env = _env(tmp_path)
     _seed(env)
     _interactive(monkeypatch, ["UNINSTALL"])
-    code = cli_screen.run_uninstall(env)
+    code = cli_screen.run_uninstall(UninstallEngine(env))
     captured = capsys.readouterr()
     assert code == 0
     assert f"Type {_w.CONFIRM_UNINSTALL} to proceed:" in captured.err
@@ -294,7 +303,7 @@ def test_cli_dry_run_writes_no_stdout(
     bytes, so redirection can never hide it."""
     env = _env(tmp_path)
     _seed(env)
-    code = cli_screen.run_uninstall(env, dry_run=True)
+    code = cli_screen.run_uninstall(UninstallEngine(env), dry_run=True)
     captured = capsys.readouterr()
     assert code == 0
     assert captured.out == ""
@@ -373,7 +382,7 @@ def test_install_flow_routes_through_the_same_engine_and_wording(
         runner=_Runner(),
     )
     _interactive(monkeypatch, ["y"])
-    code = cli_screen.run_install(lambda: env)
+    code = cli_screen.run_install(lambda: InstallEngine(env))
     captured = capsys.readouterr()
     assert code == 0
     assert "download:" in captured.err

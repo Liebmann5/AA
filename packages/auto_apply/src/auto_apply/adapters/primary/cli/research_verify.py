@@ -10,12 +10,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from auto_apply.infrastructure.composition_root import verify_research_bundle
+from auto_apply.domain.ports.app_services_port import BundleVerifierFn
 
 __all__ = ["run_verify_research"]
 
 
-def run_verify_research(bundle_dir: Path) -> int:
+def run_verify_research(bundle_dir: Path, *, verifier: BundleVerifierFn) -> int:
     """Verify one bundle and print the outcome.
 
     Exit codes: 0 — the bundle is intact; 1 — verification failed;
@@ -24,7 +24,7 @@ def run_verify_research(bundle_dir: Path) -> int:
     if not bundle_dir.is_dir():
         print(f"Not a bundle folder: {bundle_dir}")  # noqa: T201
         return 2
-    result = verify_research_bundle(bundle_dir)
+    result = verifier(bundle_dir)
     print(f"Research bundle verification: {bundle_dir}")  # noqa: T201
     for line in result.checks:
         print(f"  ✓ {line}")  # noqa: T201

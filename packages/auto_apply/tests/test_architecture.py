@@ -116,11 +116,10 @@ def _is_allowed(source_layer: str, imported_layer: str) -> bool:
         # the other way via the composition root).
         return imported_layer in ("domain", "adapters_secondary")
     if source_layer == "adapters_primary":
-        # primary (driving) adapters — CLI, GUI — exist specifically to call
-        # into application-layer use cases; that is not a violation for them.
-        return imported_layer in (
-            "domain", "application", "adapters_primary", "infrastructure",
-        )
+        # primary (driving) adapters — CLI, GUI — depend strictly on domain
+        # contracts/ports and their own primary-adapter siblings; wiring is
+        # injected solely by main.py -> infrastructure.composition_root.
+        return imported_layer in ("domain", "adapters_primary")
     # infrastructure (or root) may import anything
     return True
 
@@ -166,12 +165,38 @@ def test_old_research_infrastructure_removed():
 # ----------------------------------------------------------------------
 # New test — Hexagonal import boundaries
 # ----------------------------------------------------------------------
-def test_hexagonal_import_boundaries():
-    """Enforce import-direction rules: domain → domain only; application → domain only;
-    adapters → domain only; infrastructure may import anything.
+_BANNED_CORE_IO_MODULES: frozenset[str] = frozenset(
+    {
+        "requests",
+        "urllib.request",
+        "subprocess",
+        "socket",
+        "spacy",
+        "winreg",
+        "msvcrt",
+        "fcntl",
+        "sqlite3",
+    }
+)
 
-    Passes across the current source tree; remaining adapter-to-infrastructure
-    and direct OS/network I/O tightenings are tracked in Slice 2.
+
+def _banned_core_import(dotted: str | None) -> str | None:
+    if not dotted:
+        return None
+    for banned in sorted(_BANNED_CORE_IO_MODULES):
+        if dotted == banned or dotted.startswith(banned + "."):
+            return banned
+    return None
+
+
+def test_hexagonal_import_boundaries():
+    """Enforce import-direction and core-I/O isolation rules:
+    - domain -> domain only;
+    - application -> domain and application only;
+    - adapters_primary -> domain and adapters_primary only;
+    - adapters_secondary -> domain and adapters_secondary only;
+    - domain and application import zero banned direct OS/network/DB/NLP I/O modules;
+    - infrastructure (and root entrypoints) may import anything.
 
     Relative imports are resolved and TYPE_CHECKING blocks are **not** excluded —
     they represent real coupling at type‑check/IDE time.
@@ -192,6 +217,13 @@ def test_hexagonal_import_boundaries():
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
+                    if layer in ("domain", "application"):
+                        banned = _banned_core_import(alias.name)
+                        if banned is not None:
+                            violations.append(
+                                f"{py_file.relative_to(SRC_ROOT)}:{node.lineno} "
+                                f"import {alias.name}  (banned direct I/O '{banned}' in '{layer}')"
+                            )
                     imported_layer = _imported_layer(alias.name)
                     if imported_layer is None:
                         continue
@@ -208,7 +240,26 @@ def test_hexagonal_import_boundaries():
 
                 if node.level == 0:
                     base_module = node.module
-                    imported_layer = _imported_layer(base_module)
+                    if layer in ("domain", "application"):
+                        banned = _banned_core_import(base_module)
+                        if banned is not None:
+                            violations.append(
+                                f"{py_file.relative_to(SRC_ROOT)}:{node.lineno} "
+                                f"from {node.module} import …  (banned direct I/O '{banned}' in '{layer}')"
+                            )
+                        else:
+                            for alias in node.names:
+                                candidate = f"{base_module}.{alias.name}" if base_module else alias.name
+                                sub_banned = _banned_core_import(candidate)
+                                if sub_banned is not None:
+                                    violations.append(
+                                        f"{py_file.relative_to(SRC_ROOT)}:{node.lineno} "
+                                        f"from {node.module} import {alias.name}  "
+                                        f"(banned direct I/O '{sub_banned}' in '{layer}')"
+                                    )
+                    imported_layer = (
+                        _imported_layer(base_module) if base_module is not None else None
+                    )
                     if imported_layer is None:
                         continue
                     if not _is_allowed(layer, imported_layer):

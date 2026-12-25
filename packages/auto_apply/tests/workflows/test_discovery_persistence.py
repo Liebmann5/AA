@@ -196,33 +196,41 @@ def test_queue_drain_is_recorded_as_completed_not_abandoned(fresh_db, tmp_path, 
     tree (KeyError). The scripted queue flips running=False so the pin
     cannot hang even if the completion branch regresses.
     """
-    orch = AgentOrchestrator.__new__(AgentOrchestrator)
-    orch.running = True
-    orch.paused = False
-    orch.state_machine = StateMachine(initial_state=AgentState.IDLE)
-    orch._browser_monitor = None
-    orch._network_monitor = None
-    orch._watchdog = None
-    orch._progress = None
+    plan = SessionPlan(
+        session_id="drain",
+        execution_mode=SessionExecutionMode.DISCOVER_ONLY,
+    )
+    profile = MagicMock()
+    profile.profile_name = "t"
+    profile.get_checkpoint_path.return_value = tmp_path / "checkpoint.json"
+
+    registry = MagicMock()
+    registry.get_session_plan.return_value = plan
+    registry.discovery_requires_live_browser.return_value = False
+
+    db = MagicMock()
+    db.count_applied_since.return_value = 0
+
+    orch = AgentOrchestrator(
+        profile=profile,
+        resources=MagicMock(),
+        registry=registry,
+        task_queue=fresh_db,
+        db=db,
+        event_bus=EventBus(),
+        session_plan=plan,
+        driver=None,
+        workflows={
+            "ApplicationsWorkflow": SimpleNamespace(
+                batch_scheduler=SimpleNamespace(
+                    check_batch_ready=lambda: False,
+                    has_any_buffered=lambda: False,
+                )
+            )
+        },
+    )
     orch.checkpoint_manager = MagicMock()
     orch.checkpoint_manager.load.return_value = None
-    orch.task_queue = fresh_db
-    orch.registry = MagicMock()
-    orch.context = MagicMock()
-    orch.event_bus = MagicMock()
-    orch._driver = None
-    orch._shutdown_lock = threading.Lock()   # run() now ends in shutdown()
-    orch._shutdown_complete = False
-    orch._session_report = SessionReport(session_id="drain", profile_name="t")
-    orch._engines = {}
-    orch._workflows = {
-        "ApplicationsWorkflow": SimpleNamespace(
-            batch_scheduler=SimpleNamespace(
-                check_batch_ready=lambda: False,
-                has_any_buffered=lambda: False,
-            )
-        )
-    }
     orch.IDLE_SLEEP_SECONDS = 0.01
 
     def _next_task():

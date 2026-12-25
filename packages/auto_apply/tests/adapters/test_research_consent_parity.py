@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -197,21 +198,45 @@ def _status(state: ResearchConsentState, reason: ResearchConsentReason) -> Resea
     )
 
 
+class _FakeResearchServices:
+    """Test double satisfying ResearchServicesPort for parity probes."""
+
+    def __init__(self, consent: ResearchConsentManager) -> None:
+        self._consent = consent
+
+    @property
+    def consent(self) -> ResearchConsentManager:
+        return self._consent
+
+    def with_consent(self, consent: Any) -> "_FakeResearchServices":
+        return _FakeResearchServices(consent)
+
+    def export_bundle(self, fmt: str = "csv", export_root: Path | None = None) -> Any:
+        return None
+
+    def verify_bundle(self, bundle_dir: Path) -> Any:
+        return None
+
+    def public_key_fingerprint(self) -> str | None:
+        return None
+
+
 def _cli_actions(service: ResearchConsentManager, monkeypatch: pytest.MonkeyPatch) -> frozenset:
     """The actions the CLI offers, probed through its own flows: an action
     counts as offered iff the flow reaches its question rather than its
     refusal sentence. Every probe declines, so no probe changes state."""
+    rs = _FakeResearchServices(service)
     actions = {Action.EXPORT}  # the export menu entry is unconditional
     script = _install_input(monkeypatch, ["2", "n"])
-    cli_screen.run(service)
+    cli_screen.run(rs)
     if any(p == "\nDo you agree? [y/N]: " for p in script.prompts):
         actions.add(Action.AGREE)
     script = _install_input(monkeypatch, ["3", "n"])
-    cli_screen.run(service)
+    cli_screen.run(rs)
     if any(p == "Withdraw? [y/N]: " for p in script.prompts):
         actions.add(Action.WITHDRAW)
     script = _install_input(monkeypatch, ["4", "n"])
-    cli_screen.run(service)
+    cli_screen.run(rs)
     if any(
         "Page Copies on This Device? [y/N]: " in p
         or p == "Turn page copies off? [y/N]: "
@@ -282,7 +307,7 @@ def test_both_surfaces_show_the_same_consent_text(
     render helper carries it verbatim. Same words, one copy."""
     service = _service_in_state(ResearchConsentState.OFF, tmp_path, monkeypatch)
     _install_input(monkeypatch, ["1"])
-    cli_screen.run(service)
+    cli_screen.run(_FakeResearchServices(service))
     out = capsys.readouterr().out
     first_line = next(
         line for line in research_consent_text.DIALOG_BODY.splitlines() if line.strip()
@@ -321,7 +346,7 @@ def test_both_surfaces_show_the_public_key_fingerprint_with_one_wording() -> Non
     cli_source = Path(cli_screen.__file__).read_text(encoding="utf-8")
     gui_source = Path(gui_window.__file__).read_text(encoding="utf-8")
     for name, source in (("cli", cli_source), ("gui", gui_source)):
-        assert "research_public_key_fingerprint" in source, name
+        assert "public_key_fingerprint" in source, name
         assert "public_key_line" in source, name
     assert research_consent_wording.public_key_line("f" * 64) != (
         research_consent_wording.public_key_line(None)

@@ -2,7 +2,7 @@
 title: Project Status
 status: reviewed
 last_verified: 2026-12-13
-verified_against: "suite 3950 passed / 28 skipped / 1 xfailed on Windows; live runs 2026-12-12"
+verified_against: "suite 3959 passed / 28 skipped / 1 xfailed on Windows; live runs 2026-12-13"
 audience: everyone
 ---
 
@@ -82,7 +82,7 @@ a defect in that document.**
 
 | Subsystem | Status | Evidence / boundary |
 | --- | --- | --- |
-| Hexagonal layering | `[LIVE]` | Boundary count asserted at an exact figure by an architecture pin |
+| Hexagonal layering | `[LIVE]` | Zero layer or core direct-I/O violations; primary surfaces import only `domain.*` and primary siblings |
 | Composition root / dependency injection | `[LIVE]` | Whole object graph built in one file |
 | Priority-queue orchestrator | `[LIVE]` | Single event loop; priority bands per ADR-011 |
 | SQLite persistence (WAL) | `[LIVE]` | 14 tables |
@@ -133,7 +133,7 @@ a defect in that document.**
 | Session history and results | `[LIVE]` | |
 | Profile export / import | `[LIVE]` | Refuses overwrite without a flag; refuses path traversal |
 | Autonomy control | `[LIVE]` | Two acknowledgements required; policy frozen at composition |
-| `UIPort` has a typed consumer | `[PLANNED]` | Both surfaces still import `SessionController` directly |
+| `UIPort` has a typed consumer | `[WIRED]` | Both CLI and GUI surfaces consume `AppServices` and `UIPort` without importing `SessionController` or `composition_root` |
 
 ### Portability and deployment
 
@@ -163,9 +163,9 @@ a defect in that document.**
 
 | Gate | State |
 | --- | --- |
-| Test suite | **3950 passed, 28 skipped, 1 xfailed** |
+| Test suite | **3959 passed, 28 skipped, 1 xfailed** |
 | `ruff check src --select F821` | Clean |
-| `mypy src/auto_apply` | Clean across 380 files |
+| `mypy src/auto_apply` | Clean across 390 files |
 | `mypy --explicit-package-bases tests` | Clean |
 | CI matrix | `{ubuntu, windows, macos}` × `{3.10, 3.11, 3.12, 3.13, 3.14, 3.15}` (18 legs) |
 | CI blocking since | 2026-09-05 |

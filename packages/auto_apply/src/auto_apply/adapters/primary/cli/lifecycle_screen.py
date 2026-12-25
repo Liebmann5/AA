@@ -20,17 +20,17 @@ import sys
 from pathlib import Path
 from typing import IO, Callable
 
-from auto_apply.infrastructure.composition_root import (
-    InstallEngine,
-    InstallEnvironment,
+from auto_apply.domain.models.lifecycle import (
     InstallError,
     ResearchDecision,
     UninstallDecision,
-    UninstallEngine,
-    UninstallEnvironment,
     UninstallRefused,
-    lifecycle_wording as _w,
 )
+from auto_apply.domain.ports.app_services_port import (
+    InstallEnginePort,
+    UninstallEnginePort,
+)
+from auto_apply.domain.services import lifecycle_wording as _w
 
 __all__ = ["run_install", "run_uninstall"]
 
@@ -52,7 +52,7 @@ def _ask(prompt: str, *, err: IO[str], input_fn: Callable[[], str] | None = None
 
 
 def run_uninstall(
-    env: UninstallEnvironment,
+    engine: UninstallEnginePort,
     *,
     dry_run: bool = False,
     assume_yes: bool = False,
@@ -69,8 +69,7 @@ def run_uninstall(
     """
     out = out if out is not None else sys.stdout
     err = err if err is not None else sys.stderr
-    engine = UninstallEngine(env)
-    env.progress = lambda message: print(f"  … {message}", file=err)  # noqa: T201
+    engine.env.progress = lambda message: print(f"  … {message}", file=err)  # noqa: T201
     plan = engine.build_plan()
 
     for line in _w.format_plan_lines(plan):
@@ -157,7 +156,7 @@ def run_uninstall(
 
 
 def run_install(
-    prepare: Callable[[], InstallEnvironment],
+    prepare: Callable[[], InstallEnginePort],
     *,
     frozen: bool = False,
     assume_yes: bool = False,
@@ -167,7 +166,7 @@ def run_install(
 ) -> int:
     """Frozen check → prepare → plan → consent → execute → report.
 
-    *prepare* builds the environment (it loads the pins; its failure is
+    *prepare* builds the install engine (it loads the pins; its failure is
     user-facing text and therefore printed HERE, in the adapter — the
     print-sites pin keeps main.py at its inventory). Returns 0 or 1.
     """
@@ -180,11 +179,11 @@ def run_install(
         )
         return 0
     try:
-        env = prepare()
+        engine = prepare()
     except Exception as exc:  # noqa: BLE001 — the message is the user-facing contract
         print(f"Cannot prepare the install: {exc}", file=err)  # noqa: T201
         return 1
-    engine = InstallEngine(env)
+    env = engine.env
     env.progress = lambda message: print(f"  … {message}", file=err)  # noqa: T201
     try:
         plan = engine.build_plan()

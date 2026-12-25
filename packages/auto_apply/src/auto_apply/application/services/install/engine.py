@@ -27,7 +27,6 @@ import json
 import os
 import platform
 import shutil
-import subprocess
 import sys
 import tarfile
 import zipfile
@@ -57,12 +56,16 @@ from auto_apply.application.services.install.python_choice import (
     macos_tools_present,
 )
 from auto_apply.domain.config import ensure_creation_marker
+from auto_apply.domain.models.lifecycle import (
+    EXTRA_ORDER,
+    DownloadItem,
+    InstallError,
+    InstallPlan,
+    InstallReport,
+    extra_support,
+)
+from auto_apply.domain.ports.process_runner_port import ProcessRunnerPort
 from auto_apply.application.services.uninstall.scoping import is_within
-
-
-class InstallError(RuntimeError):
-    """The install cannot proceed — said in plain words, before side effects
-    whenever possible."""
 
 
 def _extract_tar_safely(tf: tarfile.TarFile, dest: Path) -> None:
@@ -87,106 +90,6 @@ def _extract_tar_safely(tf: tarfile.TarFile, dest: Path) -> None:
     tf.extractall(dest)
 
 
-#: Optional extras and whether they can install on a given machine.
-#: Measured 2026-10 against uv.lock (the prompt's census): torch's only
-#: macOS wheels are arm64/macOS 14+; vosk has no macOS wheel;
-#: undetected-chromedriver and srt are pure-Python sdists (no compiler
-#: needed). Windows/Linux coverage of the rest is assumed from the lock but
-#: UNVERIFIED — a failed extra sync is reported and never fatal, so this
-#: table is advisory, not load-bearing.
-EXTRA_ORDER: tuple[str, ...] = (
-    "nlp",
-    "semantic",
-    "browser",
-    "ai",
-    "captcha",
-    "stealth",
-    "research",
-)
-
-
-def extra_support(
-    system: str,
-    machine: str,
-    macos_version: tuple[int, int] | None,
-    python_version: tuple[int, int] | None = None,
-) -> dict[str, tuple[bool, str]]:
-    """(installable, plain-words reason) per extra for this machine and Python.
-
-    system: "darwin" | "linux" | "win32". macos_version: (14, 0) etc, or
-    None on non-Macs. python_version: (major, minor) of the target Python, or
-    None when only platform constraints are known.
-    """
-    table = {name: (True, "") for name in EXTRA_ORDER}
-    if system == "darwin":
-        arm = machine.lower() in ("arm64", "aarch64")
-        recent = macos_version is not None and macos_version >= (14, 0)
-        if not (arm and recent):
-            table["semantic"] = (
-                False,
-                "PyTorch publishes macOS wheels only for Apple Silicon on "
-                "macOS 14 or newer; this Mac has no wheel to install",
-            )
-        table["captcha"] = (False, "vosk publishes no macOS wheel")
-    if python_version is not None:
-        maj, mn = python_version
-        ver = f"{maj}.{mn}"
-        if python_version >= (3, 12):
-            table["stealth"] = (
-                False,
-                f"undetected-chromedriver 3.5.5 imports distutils, which Python 3.12 removed "
-                f"(unavailable on Python {ver}; AutoApply's default Selenium browser works without it)",
-            )
-        if python_version >= (3, 15):
-            table["nlp"] = (
-                False,
-                f"spaCy and its compiled NLP dependencies have no prebuilt wheels for "
-                f"Python {ver} in this release; AutoApply core works without it",
-            )
-            if table["semantic"][0]:
-                table["semantic"] = (
-                    False,
-                    f"PyTorch and scikit-learn have no prebuilt wheels for "
-                    f"Python {ver} in this release; AutoApply core works without it",
-                )
-            table["research"] = (
-                False,
-                f"pandas and pyarrow have no prebuilt wheels for "
-                f"Python {ver} in this release; AutoApply core works without it",
-            )
-    return table
-
-
-@dataclass(frozen=True)
-class DownloadItem:
-    what: str
-    url: str
-    size_text: str
-    dest: Path
-
-
-@dataclass
-class InstallPlan:
-    root: Path
-    downloads: list[DownloadItem]
-    creations: list[str]
-    extras_supported: list[str]
-    extras_skipped: list[tuple[str, str]]
-    needs_download: bool
-
-
-@dataclass
-class InstallReport:
-    downloaded: list[str] = field(default_factory=list)
-    existing: list[str] = field(default_factory=list)
-    created: list[str] = field(default_factory=list)
-    extras_installed: list[str] = field(default_factory=list)
-    extras_skipped: list[tuple[str, str]] = field(default_factory=list)
-    shortcut: Path | None = None
-    launcher: Path | None = None
-    notes: list[str] = field(default_factory=list)
-
-
 def _bat_path(path: Path | None) -> str:
     """A path for a .bat line, written through %LOCALAPPDATA% / %USERPROFILE%
     when it lives there, so a non-ASCII user name never reaches the file."""
@@ -209,19 +112,32 @@ def _bat_bytes(text: str) -> bytes:
             return text.encode("utf-8")
 
 
-def _default_runner(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
-    kwargs.setdefault("capture_output", True)
-    kwargs.setdefault("text", True)
-    kwargs.setdefault("timeout", 900)
-    return subprocess.run(cmd, **kwargs)
+_default_process_runner: ProcessRunnerPort | None = None
+_default_downloader_fn: Callable[[str, Path], None] | None = None
+
+
+def set_default_install_io(
+    *,
+    process_runner: ProcessRunnerPort | None = None,
+    downloader: Callable[[str, Path], None] | None = None,
+) -> None:
+    """Register default OS process runner and URL downloader from composition_root."""
+    global _default_process_runner, _default_downloader_fn  # noqa: PLW0603
+    _default_process_runner = process_runner
+    _default_downloader_fn = downloader
+
+
+def _default_runner(cmd: list[str], **kwargs: Any) -> Any:
+    if _default_process_runner is None:
+        raise InstallError("no ProcessRunnerPort wired for InstallEngine")
+    return _default_process_runner.run(cmd, **kwargs)
 
 
 def _url_download(url: str, dest: Path) -> None:
-    """The production downloader. Small and honest: HTTPS, 60s timeout."""
-    import urllib.request  # noqa: PLC0415
-
-    with urllib.request.urlopen(url, timeout=60) as response, open(dest, "wb") as fh:
-        shutil.copyfileobj(response, fh)
+    """Delegate archive download to the injected secondary network callable."""
+    if _default_downloader_fn is None:
+        raise InstallError("no URL downloader wired for InstallEngine")
+    _default_downloader_fn(url, dest)
 
 
 @dataclass
@@ -361,6 +277,10 @@ class InstallEngine:
         except ValueError:
             return None
 
+    def macos_version(self) -> tuple[int, int] | None:
+        """Return the host macOS `(major, minor)` version tuple, or None."""
+        return self._macos_version()
+
     # ── execute ──────────────────────────────────────────────────────────
 
     def execute(self, plan: InstallPlan) -> InstallReport:
@@ -464,7 +384,7 @@ class InstallEngine:
             return False
         try:
             result = self.env.runner([str(binary), "--version"])
-        except (OSError, subprocess.SubprocessError):
+        except Exception:  # noqa: BLE001 — broken or timing-out uv binary is unusable
             return False
         return (
             getattr(result, "returncode", 1) == 0

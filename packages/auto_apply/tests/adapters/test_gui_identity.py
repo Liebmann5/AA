@@ -46,7 +46,7 @@ from auto_apply.application.services.profile_validator import (
     find_template_contamination,
     validate_profile,
 )
-from auto_apply.application.services.ui_schema import build_ui_schema
+from auto_apply.domain.presentation.ui_schema import build_ui_schema
 from auto_apply.domain.models.profile import UserProfile, make_portable_path
 
 SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "auto_apply"
@@ -125,7 +125,7 @@ def test_onboarding_source_has_no_template_reference() -> None:
 
     Fails on the pre-fix tree: _show_onboarding loads the template and saves
     its identity. The literal now lives only in
-    profile_validator.TEMPLATE_PROFILE_NAME, which app.py imports for the
+    domain.constants.TEMPLATE_PROFILE_NAME, which app.py imports for the
     bootstrap filter. Prose is deliberately NOT evidence here — a docstring
     mentioning the template's history is fine; what is pinned is that no
     string literal carrying the template name is used as a value.

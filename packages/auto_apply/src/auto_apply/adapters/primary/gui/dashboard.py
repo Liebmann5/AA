@@ -25,21 +25,20 @@ Activity stream (stage D2):
 
 import tkinter as tk
 from tkinter import ttk
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from auto_apply.adapters.primary.gui.scrolling import ScrolledText
 from auto_apply.adapters.primary.gui.strings import get_strings
-from auto_apply.application.services.accessibility import get_a11y_config
-from auto_apply.application.services.i18n import get_text, option_label
 from auto_apply.domain.models.ui_contract import (
     ApprovalRequest,
     SessionEventRecord,
     activity_new,
     format_activity_line,
 )
-
-if TYPE_CHECKING:
-    from auto_apply.application.services.session_controller import SessionController
+from auto_apply.domain.ports.app_services_port import SessionHandlePort
+from auto_apply.domain.ports.ui_port import UIPort
+from auto_apply.domain.presentation.accessibility import get_a11y_config
+from auto_apply.domain.presentation.i18n import get_text, option_label
 
 
 class Dashboard(ttk.Frame):
@@ -68,7 +67,7 @@ class Dashboard(ttk.Frame):
         # Load Localized Strings (Future-proofing for I18n)
         # We pass 'None' to auto-detect OS language
         self.strings = get_strings(lang_code=None)
-        self._session_controller: "SessionController | None" = None
+        self._session_controller: UIPort | SessionHandlePort | None = None
 
         # Activity stream diff state: the last record written to the panel,
         # so each feed writes only what's new (activity_new replays the window
@@ -264,7 +263,7 @@ class Dashboard(ttk.Frame):
 
     # ── HITL approval modal ───────────────────────────────────────────────────
 
-    def bind_session(self, controller: "SessionController") -> None:
+    def bind_session(self, controller: UIPort | SessionHandlePort) -> None:
         """Connects the dashboard to an active SessionController.
 
         Stores the controller so the approval modal can call

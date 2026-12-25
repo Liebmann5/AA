@@ -5,24 +5,40 @@ the legitimate case of two AA processes; the registry is a DIRECTORY with
 one small JSON record per live instance, written at session build and
 removed at clean exit (the atexit hook in composition_root). Liveness is
 not the file's presence but the process behind it: the pid must exist AND
-its start time must match what the record claims (the PID-reuse guard —
-a recycled pid belongs to a younger process and must never be signalled
-on AA's say-so). Records whose process is gone are swept on read.
+its start time must match what the record claims (the PID-reuse guard).
 
-Consumers: composition_root.build_session_controller (register/unregister)
-and the uninstall engine (alive()).
+Host resolution is injected from `PlatformInspector.hostname()` via
+`composition_root`, keeping `application/` free of direct `socket` imports.
 """
+
 from __future__ import annotations
 
 import json
 import os
-import socket
+import platform
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import psutil
 
 _START_TOLERANCE_SECONDS = 5.0
+_default_host_resolver: Callable[[], str] | None = None
+
+
+def set_default_host_resolver(resolver: Callable[[], str] | None) -> None:
+    """Register the host-name resolver wired by `composition_root`."""
+    global _default_host_resolver  # noqa: PLW0603
+    _default_host_resolver = resolver
+
+
+def _fallback_host() -> str:
+    return (
+        os.environ.get("COMPUTERNAME")
+        or os.environ.get("HOSTNAME")
+        or platform.node()
+        or "unknown"
+    )
 
 
 @dataclass(frozen=True)
@@ -48,20 +64,23 @@ def pid_alive(pid: int, started_at: float) -> bool:
 class InstanceRegistry:
     """One record per live AA instance inside the data root."""
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        *,
+        host_resolver: Callable[[], str] | None = None,
+    ) -> None:
         self._dir = directory
+        self._host_resolver = host_resolver
 
     def register(self) -> Path:
         """Record this process. Creates the directory lazily — never at import."""
         self._dir.mkdir(parents=True, exist_ok=True)
+        resolver = self._host_resolver or _default_host_resolver or _fallback_host
         payload = {
             "pid": os.getpid(),
-            # The PROCESS's start time, not the registration time: pid_alive
-            # compares against psutil's create_time with a 5 s tolerance, and
-            # AA registers long after it starts, so time.time() made every
-            # real instance look stale and be swept.
             "started_at": psutil.Process().create_time(),
-            "host": socket.gethostname(),
+            "host": resolver(),
         }
         target = self._dir / f"{payload['pid']}.instance.json"
         target.write_bytes(json.dumps(payload, sort_keys=True).encode("utf-8"))
@@ -89,7 +108,11 @@ class InstanceRegistry:
                 continue
             if pid_alive(pid, started):
                 found.append(
-                    InstanceRecord(pid=pid, started_at=started, host=str(record.get("host", "")))
+                    InstanceRecord(
+                        pid=pid,
+                        started_at=started,
+                        host=str(record.get("host", "")),
+                    )
                 )
             else:
                 file.unlink(missing_ok=True)

@@ -36,17 +36,13 @@ deletion (cli/startup.py _delete_profile_confirmed).
 from __future__ import annotations
 
 from auto_apply.domain.config import RESEARCH_DB_PATH
+from auto_apply.domain.ports.app_services_port import ResearchServicesPort
 from auto_apply.domain.ports.research_consent_port import (
     PageCopiesState,
     ResearchConsentPort,
     ResearchConsentState,
 )
 from auto_apply.domain.services import research_consent_wording as _wording
-from auto_apply.infrastructure.composition_root import (
-    build_research_consent,
-    export_research_bundle,
-    research_public_key_fingerprint,
-)
 
 __all__ = ["run"]
 
@@ -68,27 +64,29 @@ def _confirm(prompt: str, *, default: bool) -> bool:
     return answer in ("y", "yes")
 
 
-def run(consent: object | None = None) -> int:
+def run(research: ResearchServicesPort) -> int:
     """Show the current status, then loop the consent menu until quit.
 
     Args:
-        consent: The consent service. None builds the pre-session service
-            via composition_root.build_research_consent(); tests inject a
-            service over a temporary consent database.
+        research: Injected ResearchServicesPort exposing consent, export, and
+            public-key fingerprint operations.
 
     Returns:
         0 always — the screen is informational; every refusal is a printed
         sentence, not an exit code.
     """
-    service = consent if consent is not None else build_research_consent()
+    if not isinstance(research, ResearchServicesPort):
+        raise TypeError(
+            f"run() needs a ResearchServicesPort; got {type(research).__name__}"
+        )
+    service = research.consent
     if not isinstance(service, ResearchConsentPort):
         raise TypeError(
-            "run() needs a ResearchConsentPort (e.g. from "
-            "composition_root.build_research_consent()); got "
-            f"{type(service).__name__}"
+            "run() needs a ResearchServicesPort whose .consent satisfies "
+            f"ResearchConsentPort; got {type(service).__name__}"
         )
     while True:
-        _print_status(service)
+        _print_status(service, research)
         print()  # noqa: T201
         print("  [1] Read the research consent text")  # noqa: T201
         print("  [2] Turn research on / agree to the current text")  # noqa: T201
@@ -104,16 +102,19 @@ def run(consent: object | None = None) -> int:
         elif choice == "2":
             _grant_flow(service)
         elif choice == "3":
-            _withdraw_flow(service)
+            _withdraw_flow(service, research)
         elif choice == "4":
             _page_copies_flow(service)
         elif choice == "5":
-            _export_flow()
+            _export_flow(research)
         else:
             print(f"  '{choice}' is not on the list.")  # noqa: T201
 
 
-def _print_status(service: ResearchConsentPort) -> None:
+def _print_status(
+    service: ResearchConsentPort,
+    research: ResearchServicesPort,
+) -> None:
     """The headline, the detail, and the page-copies line — the same words
     the GUI shows, from the one wording module."""
     status = service.status()
@@ -121,7 +122,7 @@ def _print_status(service: ResearchConsentPort) -> None:
     print(f"  {_wording.status_headline(status)}")  # noqa: T201
     print(f"  {_wording.status_detail(status)}")  # noqa: T201
     print(f"  {_wording.page_copies_line(status)}")  # noqa: T201
-    print(f"  {_wording.public_key_line(research_public_key_fingerprint())}")  # noqa: T201
+    print(f"  {_wording.public_key_line(research.public_key_fingerprint())}")  # noqa: T201
 
 
 def _show_dialog(service: ResearchConsentPort) -> None:
@@ -168,7 +169,10 @@ def _grant_flow(service: ResearchConsentPort) -> None:
     print(f"  {_wording.status_detail(new_status)}")  # noqa: T201
 
 
-def _withdraw_flow(service: ResearchConsentPort) -> None:
+def _withdraw_flow(
+    service: ResearchConsentPort,
+    research: ResearchServicesPort,
+) -> None:
     status = service.status()
     if status.state in (ResearchConsentState.OFF, ResearchConsentState.WITHDRAWN):
         print("\nThere is no research consent to withdraw.")  # noqa: T201
@@ -186,7 +190,7 @@ def _withdraw_flow(service: ResearchConsentPort) -> None:
         if RESEARCH_DB_PATH.exists() and _confirm(
             "Export a copy of your research data first? [y/N]: ", default=False
         ):
-            _export_flow()
+            _export_flow(research)
         typed = _ask("This cannot be undone. Type DELETE to confirm: ").strip()
         if typed != "DELETE":
             print("  Cancelled — nothing was withdrawn or deleted.")  # noqa: T201
@@ -243,7 +247,7 @@ def _page_copies_flow(service: ResearchConsentPort) -> None:
     print(f"\n  {_wording.page_copies_line(service.status())}")  # noqa: T201
 
 
-def _export_flow() -> None:
+def _export_flow(research: ResearchServicesPort) -> None:
     if not RESEARCH_DB_PATH.exists():
         print(  # noqa: T201
             "\nNo research data on this device yet — there is nothing to export."
@@ -256,7 +260,7 @@ def _export_flow() -> None:
         print("  Export cancelled.")  # noqa: T201
         return
     try:
-        result = export_research_bundle(fmt)
+        result = research.export_bundle(fmt)
     except Exception as exc:  # noqa: BLE001 — ExportError lives in a secondary
         # adapter this primary adapter may not import; its message is the
         # user-facing contract either way.

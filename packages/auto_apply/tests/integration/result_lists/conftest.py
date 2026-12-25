@@ -63,15 +63,18 @@ def _configure_driver_timeouts(driver: Any) -> None:
         driver.set_page_load_timeout(PAGE_LOAD_TIMEOUT_S)
     executor = getattr(driver, "command_executor", None)
     if executor is not None:
-        if hasattr(executor, "set_timeout"):
-            try:
-                executor.set_timeout(COMMAND_TIMEOUT_S)
-            except Exception:  # noqa: BLE001
-                pass
-        client_cfg = getattr(executor, "_client_config", None)
+        client_cfg = getattr(executor, "client_config", None) or getattr(
+            executor, "_client_config", None
+        )
         if client_cfg is not None and hasattr(client_cfg, "timeout"):
             try:
                 client_cfg.timeout = COMMAND_TIMEOUT_S
+                return
+            except Exception:  # noqa: BLE001
+                pass
+        if hasattr(executor, "set_timeout"):
+            try:
+                executor.set_timeout(COMMAND_TIMEOUT_S)
             except Exception:  # noqa: BLE001
                 pass
 

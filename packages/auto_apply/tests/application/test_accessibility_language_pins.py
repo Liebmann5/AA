@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from auto_apply.application.services.i18n import _LocaleState, option_label
+from auto_apply.domain.presentation.i18n import _LocaleState, option_label
 from auto_apply.domain.applications.answers import AnswerContext, ProfileAnswerSource
 from auto_apply.domain.applications.form_model import FormQuestion, QuestionKind
 from auto_apply.domain.applications.option_matching import match_option, same_value

@@ -87,7 +87,7 @@ from auto_apply.application.services.hitl_gate import (
     ask_text,
     can_ask_text,
 )
-from auto_apply.application.services.i18n import (
+from auto_apply.domain.presentation.i18n import (
     current_language,
     get_text,
     language_name,

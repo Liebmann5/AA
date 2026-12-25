@@ -26,7 +26,7 @@ from auto_apply.adapters.secondary.discovery.search_surface_registry import (
     load_surface,
 )
 from auto_apply.application.agent.context import SessionStatistics
-from auto_apply.application.services.i18n import get_text
+from auto_apply.domain.presentation.i18n import get_text
 from auto_apply.application.services.query_builder import QueryBuilderService
 from auto_apply.application.services.session_controller import SessionController
 from auto_apply.domain.exceptions import QueryBuilderError
@@ -235,7 +235,7 @@ def test_a_note_renders_in_spanish_through_the_real_locale__teeth(tmp_path) -> N
     and the shared helper - what a person sees in the CLI. Mutation caught:
     format_result_lines printing note.message again (the English sentence),
     or the es.json template missing."""
-    from auto_apply.application.services.i18n import configure_locale  # noqa: PLC0415
+    from auto_apply.domain.presentation.i18n import configure_locale  # noqa: PLC0415
 
     result = _service(tmp_path).build_query(
         build_request(surface="google", terms="Software Engineer", location="Seattle, WA")

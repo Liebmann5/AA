@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import pytest
 
-from auto_apply.application.services.choice_field import (
+from auto_apply.domain.presentation.choice_field import (
     choice_index,
     choices_for,
     parse_choice,
 )
-from auto_apply.application.services.ui_schema import build_ui_schema
+from auto_apply.domain.presentation.ui_schema import build_ui_schema
 from auto_apply.domain.models.profile import PersonalInfo, UserProfile
 
 

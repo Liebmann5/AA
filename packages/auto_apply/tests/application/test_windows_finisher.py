@@ -88,12 +88,19 @@ def test_the_python_finisher_writes_no_bytecode(tmp_path: Path, monkeypatch) -> 
 
     seen: dict = {}
 
-    def fake_popen(cmd, **kwargs):
-        seen.update(kwargs)
+    class _FakeRunner:
+        def run(self, cmd, **kwargs):
+            return None
+
+        def launch_detached(self, cmd, **kwargs):
+            seen.update(kwargs)
 
     monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(tmp_path / "root" / "data" / "cache" / "pycache"))
-    monkeypatch.setattr(finisher.subprocess, "Popen", fake_popen)
-    staging = finisher.launch_detached([tmp_path / "root"], (tmp_path / "root",))
+    staging = finisher.launch_detached(
+        [tmp_path / "root"],
+        (tmp_path / "root",),
+        process_runner=_FakeRunner(),
+    )
     env = seen["env"]
     assert env["PYTHONDONTWRITEBYTECODE"] == "1"
     assert "PYTHONPYCACHEPREFIX" not in env

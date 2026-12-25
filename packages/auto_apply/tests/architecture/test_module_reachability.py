@@ -236,13 +236,6 @@ KNOWN_UNREACHABLE: dict[str, tuple[str, str]] = {
         "(GenericSERPStrategy takes fast_extractor untyped) — same fact, "
         "two pins",
     ),
-    "auto_apply.domain.ports.ui_port": (
-        "WIRE-LATER",
-        "structural satisfaction with no wrapper: SessionController satisfies "
-        "UIPort without importing it, so the module has zero inbound import "
-        "edges until the driving adapters are retyped. Delete when gui/app.py "
-        "and cli/startup.py type against UIPort at stage U4.",
-    ),
     "auto_apply.domain.retry": (
         "RETIRE-CANDIDATE",
         "retry decorator; 0 importers, no standing ruling",

@@ -39,7 +39,13 @@ from auto_apply.application.services.install.manifest import (
 from auto_apply.application.services.instance_registry import InstanceRegistry
 from auto_apply.application.services.uninstall.finisher import launch_detached
 from auto_apply.application.services.uninstall.guarded_delete import guarded_remove
-from auto_apply.application.services.uninstall.model import (
+from auto_apply.application.services.uninstall.scoping import (
+    OutOfScopeError,
+    is_within,
+)
+from auto_apply.domain.config import CREATION_MARKER_NAME
+from auto_apply.domain.constants import WITHDRAWAL_NOTICE_FILENAME
+from auto_apply.domain.models.lifecycle import (
     GROUP_AA,
     GROUP_INSTALL,
     GROUP_PREEXISTING,
@@ -49,18 +55,9 @@ from auto_apply.application.services.uninstall.model import (
     RetentionHold,
     UninstallDecision,
     UninstallPlan,
+    UninstallRefused,
     UninstallReport,
 )
-from auto_apply.application.services.uninstall.scoping import (
-    OutOfScopeError,
-    is_within,
-)
-from auto_apply.domain.config import CREATION_MARKER_NAME
-from auto_apply.domain.constants import WITHDRAWAL_NOTICE_FILENAME
-
-
-class UninstallRefused(RuntimeError):
-    """The uninstall cannot proceed as asked — said before anything happens."""
 
 
 #: Top-level entries AA is known to create inside the data home, beyond the

@@ -46,11 +46,6 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import messagebox, ttk
 from auto_apply.adapters.primary.gui.scrolling import ScrollableFrame, ScrolledText
-
-from auto_apply.application.services.autonomy import (
-    apply_autonomy,
-    autonomy_enabled_for_profile,
-)
 from auto_apply.adapters.primary.gui.strings import get_strings, locale_text
 from auto_apply.domain.models.session_plan import SessionExecutionMode
 from auto_apply.domain.models.ui_contract import (
@@ -60,6 +55,12 @@ from auto_apply.domain.models.ui_contract import (
     format_search_plan_preview,
     outcome_options_for_entry,
     provider_vocabulary,
+)
+from auto_apply.domain.ports.app_services_port import SessionHandlePort
+from auto_apply.domain.ports.ui_port import UIPort
+from auto_apply.domain.services.autonomy_policy import (
+    apply_autonomy,
+    autonomy_enabled_for_profile,
 )
 
 _DEFAULT_MAX_RESULTS = 100
@@ -134,7 +135,7 @@ class SessionConfigWizard(ttk.Frame):
         on_complete: Callable[[SessionRequest], None],
         profile=None,
         profile_repo=None,
-        controller=None,
+        controller: UIPort | SessionHandlePort | None = None,
         platforms_vocabulary=(),
         preview_factory=None,
         locked_platforms=None,

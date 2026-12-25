@@ -27,7 +27,7 @@ LIFECYCLE_FILES: tuple[str, ...] = (
     "application/services/footprint_ledger.py",
     "application/services/instance_registry.py",
     "application/services/uninstall/__init__.py",
-    "application/services/uninstall/model.py",
+    "domain/models/lifecycle.py",
     "application/services/uninstall/scoping.py",
     "application/services/uninstall/guarded_delete.py",
     "application/services/uninstall/finisher.py",
@@ -37,7 +37,7 @@ LIFECYCLE_FILES: tuple[str, ...] = (
     "application/services/install/manifest.py",
     "application/services/install/engine.py",
     "application/services/install/python_choice.py",
-    "application/services/lifecycle_wording.py",
+    "domain/services/lifecycle_wording.py",
     "adapters/primary/cli/lifecycle_screen.py",
     "adapters/primary/gui/lifecycle_window.py",
 )

@@ -70,7 +70,7 @@ def test_composition_root_configures_locale() -> None:
 
 def test_locale_separates_language_from_country() -> None:
     """A user's reading language and a job's jurisdiction are different axes."""
-    from auto_apply.application.services.i18n import _LocaleState  # noqa: PLC0415
+    from auto_apply.domain.presentation.i18n import _LocaleState  # noqa: PLC0415
 
     state = _LocaleState()
     assert hasattr(state, "language_code") and hasattr(state, "country_code"), (
@@ -82,7 +82,7 @@ def test_locale_separates_language_from_country() -> None:
 
 def test_spanish_bundle_is_loadable() -> None:
     """The translation that exists should actually load and format."""
-    from auto_apply.application.services.i18n import (  # noqa: PLC0415
+    from auto_apply.domain.presentation.i18n import (  # noqa: PLC0415
         configure_locale,
         get_active_language,
         get_text,

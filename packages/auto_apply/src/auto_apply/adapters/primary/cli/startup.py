@@ -71,33 +71,23 @@ Example:
 import getpass
 import json
 import logging
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:  # pragma: no cover - typing only
-    from auto_apply.application.services.session_controller import SessionController
 import sys
 from pathlib import Path
-from collections.abc import Callable
 
 from pydantic import ValidationError
 
 from auto_apply.adapters.primary.cli.dashboard import CLIDashboard
 from auto_apply.adapters.primary.cli.settings_screen import run_settings_screen
 from auto_apply.adapters.primary.cli.wizard import CLIWizard
-from auto_apply.application.services.autonomy import (
+from auto_apply.domain.models.profile import UserProfile, make_portable_path
+from auto_apply.domain.models.ui_contract import format_discovery_outcome_lines
+from auto_apply.domain.ports.app_services_port import AppServices, SessionHandlePort
+from auto_apply.domain.ports.profile_repository_port import ProfileRepositoryPort
+from auto_apply.domain.presentation.i18n import configure_locale, get_text
+from auto_apply.domain.services.autonomy_policy import (
     apply_autonomy,
     autonomy_enabled_for_profile,
 )
-from auto_apply.application.services.i18n import configure_locale, get_text
-from auto_apply.domain.models.ui_contract import format_discovery_outcome_lines
-from auto_apply.infrastructure.composition_root import (
-    build_query_builder,
-    build_search_plan_preview,
-    build_session_controller,
-    configure_accessibility_presentation,
-)
-from auto_apply.domain.models.profile import UserProfile, make_portable_path
-from auto_apply.domain.ports.profile_repository_port import ProfileRepositoryPort
 
 logger = logging.getLogger(__name__)
 
@@ -120,14 +110,14 @@ class CLIStartup:
 
     def __init__(
         self,
-        profile_repo_factory: Callable[..., ProfileRepositoryPort],
+        app_services: AppServices,
         profile_override: str | None = None,
         platforms_override: tuple[str, ...] | None = None,
     ) -> None:
-        self._repo_factory = profile_repo_factory
+        self._services = app_services
         self._profile_override = profile_override
         self._platforms_override = platforms_override
-        self.repo: ProfileRepositoryPort = profile_repo_factory()
+        self.repo: ProfileRepositoryPort = app_services.profile_repo
 
     def run(self) -> None:
         """Runs the full CLI lifecycle: profile → config → execute → results."""
@@ -140,7 +130,9 @@ class CLIStartup:
             print("\nNo input available — exiting.")  # noqa: T201
             sys.exit(0)
 
-        self.repo = self._repo_factory(master_password=password if password else None)
+        self.repo = self._services.create_profile_repo(
+            master_password=password if password else None
+        )
 
         # 1. Profile Selection
         if self._profile_override:
@@ -165,16 +157,16 @@ class CLIStartup:
         configure_locale(language=None)
         # Screen-reader output from the first question (AA_SCREEN_READER=1,
         # or the OS hint), before the session's settings are known.
-        configure_accessibility_presentation()
+        self._services.configure_accessibility()
         platforms_vocabulary: tuple = ()
         preview_factory = None
         try:
             platforms_vocabulary = (
-                build_query_builder(profile).automation_platform_vocabulary()
+                self._services.build_query_builder(profile).automation_platform_vocabulary()
             )
 
             def preview_factory(request):  # noqa: E731
-                return build_search_plan_preview(profile, request)
+                return self._services.build_search_plan_preview(profile, request)
 
         except Exception as exc:
             logger.warning(
@@ -199,8 +191,8 @@ class CLIStartup:
         if session_config.execution_mode.includes_application:
             self._ask_autonomy(profile)
 
-        # 3. Initialize Session — use the composition‑root factory
-        controller = build_session_controller(profile, profile_repo=self.repo)
+        # 3. Initialize Session — through the injected AppServices facade
+        controller = self._services.build_session(profile, profile_repo=self.repo)
 
         try:
             task_count = controller.initialize_session(session_config)
@@ -763,7 +755,7 @@ class CLIStartup:
     # RESULTS DISPLAY
     # =========================================================================
 
-    def _print_results(self, controller: "SessionController") -> None:
+    def _print_results(self, controller: SessionHandlePort) -> None:
         """Displays a full session summary after execution completes.
 
         Reads from the controller's typed summary() — which now includes the
@@ -864,7 +856,7 @@ class CLIStartup:
         if again == "y":
             self.run()
 
-    def _print_history(self, controller: "SessionController", limit: int = 5) -> None:
+    def _print_history(self, controller: SessionHandlePort, limit: int = 5) -> None:
         """Prints the most recent past sessions with their outcomes."""
         try:
             entries = controller.list_session_history()
@@ -884,7 +876,7 @@ class CLIStartup:
                 f"failed {entry.applications_failed} · {duration}"
             )
 
-    def _offer_results_export(self, controller: "SessionController") -> None:
+    def _offer_results_export(self, controller: SessionHandlePort) -> None:
         """Offers to write the session's discovered jobs to a CSV file.
 
         Opt-in only: nothing is written unless the user says yes and names a
@@ -913,7 +905,7 @@ class CLIStartup:
         except (ValueError, FileExistsError, OSError, RuntimeError) as exc:
             print(f"  \u2717 Could not export: {exc}")  # noqa: T201
 
-    def _offer_profile_export(self, controller: "SessionController") -> None:
+    def _offer_profile_export(self, controller: SessionHandlePort) -> None:
         """Offers to export the active profile to a user-chosen directory.
 
         The custody complement of importing: a person who can bring a profile

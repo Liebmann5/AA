@@ -46,23 +46,11 @@ Admin Lock Behavior:
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import filedialog, messagebox, ttk
-from typing import TYPE_CHECKING, Any, get_args
+from typing import Any, get_args
 
 from auto_apply.adapters.primary.gui.choice_widget import ChoiceBox
 from auto_apply.adapters.primary.gui.scrolling import styled_scrollbar
 from auto_apply.adapters.primary.gui.strings import get_strings, locale_text
-from auto_apply.application.services.answer_settings import (
-    effective_answer_settings,
-    save_answer_settings,
-    timing_choices,
-    trust_choices,
-)
-from auto_apply.application.services.choice_field import choices_for
-from auto_apply.application.services.ui_schema import (
-    UIField,
-    about_you_field_keys,
-    build_ui_schema,
-)
 from auto_apply.domain.models.policy import AdminPolicy
 from auto_apply.domain.models.profile import (
     EmploymentType,
@@ -72,9 +60,19 @@ from auto_apply.domain.models.profile import (
     prepare_cover_letter_for_storage,
 )
 from auto_apply.domain.ports.profile_repository_port import ProfileRepositoryPort
-
-if TYPE_CHECKING:
-    from auto_apply.infrastructure.composition_root import CapabilitiesRegistry
+from auto_apply.domain.ports.registry_port import RegistryPort
+from auto_apply.domain.presentation.answer_settings import (
+    effective_answer_settings,
+    save_answer_settings,
+    timing_choices,
+    trust_choices,
+)
+from auto_apply.domain.presentation.choice_field import choices_for
+from auto_apply.domain.presentation.ui_schema import (
+    UIField,
+    about_you_field_keys,
+    build_ui_schema,
+)
 
 
 def _field_options(field: UIField | None, fallback: tuple[str, ...]) -> tuple[str, ...]:
@@ -114,7 +112,7 @@ class SettingsEditor(tk.Toplevel):
     def __init__(
         self,
         parent: tk.Misc,          # was tk.Widget, but mypy cannot narrow Toplevel to Widget
-        registry: "CapabilitiesRegistry",
+        registry: RegistryPort,
         on_save: Callable[[], None],
         profile_repo: ProfileRepositoryPort,
         on_research: "Callable[[], None] | None" = None,

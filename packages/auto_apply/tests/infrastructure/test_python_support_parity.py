@@ -341,7 +341,7 @@ def test_extra_support_matches_uv_lock_wheel_coverage() -> None:
     """TEETH: uv.lock wheel coverage for core (must be 100% across all supported
     minors) and every optional extra must agree with extra_support() on every
     (OS/arch, supported Python minor) cell."""
-    from auto_apply.application.services.install.engine import EXTRA_ORDER, extra_support
+    from auto_apply.domain.models.lifecycle import EXTRA_ORDER, extra_support
 
     by_name = _parse_uv_lock()
     root_pkg = by_name["auto-apply"][0]

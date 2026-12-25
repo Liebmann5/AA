@@ -109,6 +109,52 @@ def _service(
     )
 
 
+class _FakeResearchServices:
+    """Test double satisfying ResearchServicesPort on Python 3.11+."""
+
+    def __init__(
+        self,
+        consent: Any,
+        *,
+        exporter: Any = None,
+        fingerprint: str | None = None,
+    ) -> None:
+        self._consent = consent
+        self._exporter = exporter
+        self._fingerprint = fingerprint
+
+    @property
+    def consent(self) -> Any:
+        return self._consent
+
+    def with_consent(self, consent: Any) -> "_FakeResearchServices":
+        return _FakeResearchServices(
+            consent,
+            exporter=self._exporter,
+            fingerprint=self._fingerprint,
+        )
+
+    def export_bundle(self, fmt: str = "csv", export_root: Path | None = None) -> Any:
+        if self._exporter is not None:
+            return self._exporter(fmt)
+        raise RuntimeError("no exporter configured in _FakeResearchServices")
+
+    def verify_bundle(self, bundle_dir: Path) -> Any:
+        return None
+
+    def public_key_fingerprint(self) -> str | None:
+        return self._fingerprint
+
+
+def _rs(
+    consent: Any,
+    *,
+    exporter: Any = None,
+    fingerprint: str | None = None,
+) -> _FakeResearchServices:
+    return _FakeResearchServices(consent, exporter=exporter, fingerprint=fingerprint)
+
+
 def _write_research_db(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
@@ -145,7 +191,7 @@ def test_a_blank_line_never_grants(tmp_path, monkeypatch) -> None:
     action must never grant (FORK 1 constraint)."""
     service, repo = _service(tmp_path, monkeypatch)
     _install_input(monkeypatch, ["2", ""])
-    assert screen.run(service) == 0
+    assert screen.run(_rs(service)) == 0
     record = repo.load_consent()
     assert record.granted is False
     assert record.granted_at is None
@@ -156,7 +202,7 @@ def test_eof_at_the_agree_prompt_never_grants(tmp_path, monkeypatch) -> None:
     is a decline, not a grant."""
     service, repo = _service(tmp_path, monkeypatch)
     _install_input(monkeypatch, ["2"])  # EOF arrives at the agree prompt
-    assert screen.run(service) == 0
+    assert screen.run(_rs(service)) == 0
     assert repo.load_consent().granted is False
 
 
@@ -165,7 +211,7 @@ def test_a_decline_records_nothing(tmp_path, monkeypatch) -> None:
     no grant, no version, no timestamp."""
     service, repo = _service(tmp_path, monkeypatch)
     _install_input(monkeypatch, ["2", "n"])
-    screen.run(service)
+    screen.run(_rs(service))
     record = repo.load_consent()
     assert record.granted is False
     assert record.consent_version is None
@@ -197,7 +243,7 @@ def test_a_grant_records_the_version_the_rendered_dialog_carried(
     spy = _Spy.__new__(_Spy)
     spy.__dict__.update(service.__dict__)
     _install_input(monkeypatch, ["2", "y"])
-    screen.run(spy)
+    screen.run(_rs(spy))
     record = repo.load_consent()
     assert record.granted is True
     assert record.consent_version == service.consent_dialog().version
@@ -223,7 +269,7 @@ def test_reconsent_flow_shows_the_old_version_and_updates_the_record(
         )
     )
     _install_input(monkeypatch, ["2", "y"])
-    screen.run(service)
+    screen.run(_rs(service))
     out = capsys.readouterr().out
     assert "Research Practices Have Been Updated" in out
     assert "2.3" in out
@@ -264,7 +310,7 @@ def test_a_withdrawal_through_the_screen_stops_a_running_observer(
     session_side.register_observer(agg)
     _install_input(monkeypatch, ["3", "y", "n"])
     try:
-        screen.run(service)
+        screen.run(_rs(service))
     finally:
         session_side.stop_collection()  # idempotent; registry cleanup either way
     assert not agg.is_enabled
@@ -293,10 +339,9 @@ def test_withdraw_with_delete_offers_export_first_and_purges(
             bundle_digest="digest",
         )
     )
-    monkeypatch.setattr(screen, "export_research_bundle", exported)
     # withdraw? y / delete? y / export first? y / format: blank = CSV / DELETE
     _install_input(monkeypatch, ["3", "y", "y", "y", "", "DELETE"])
-    screen.run(service)
+    screen.run(_rs(service, exporter=exported))
     exported.assert_called_once_with("csv")
     assert not db.exists(), "the purge must delete the research database"
     assert repo.load_consent().withdrawn_at is not None
@@ -312,7 +357,7 @@ def test_delete_requires_typing_delete(tmp_path, monkeypatch) -> None:
     _write_research_db(db)
     monkeypatch.setattr(screen, "RESEARCH_DB_PATH", db)
     _install_input(monkeypatch, ["3", "y", "y", "n", "WRONG"])
-    screen.run(service)
+    screen.run(_rs(service))
     assert repo.load_consent().granted is True
     assert repo.load_consent().withdrawn_at is None
     assert db.exists()
@@ -324,7 +369,7 @@ def test_withdraw_when_nothing_was_granted_says_so(
     """GUARD: withdrawing from OFF is a sentence, not an error or a record."""
     service, repo = _service(tmp_path, monkeypatch)
     _install_input(monkeypatch, ["3"])
-    screen.run(service)
+    screen.run(_rs(service))
     assert "no research consent to withdraw" in capsys.readouterr().out
     assert repo.load_consent().granted is False
 
@@ -341,11 +386,11 @@ def test_page_copies_on_then_off_with_deletion(tmp_path, monkeypatch) -> None:
     service, repo = _service(tmp_path, monkeypatch)
     service.grant()
     _install_input(monkeypatch, ["4", "y"])
-    screen.run(service)
+    screen.run(_rs(service))
     assert service.should_copy_pages() is True
     assert repo.load_consent().page_copies_version is not None
     _install_input(monkeypatch, ["4", "y", "y"])
-    screen.run(service)
+    screen.run(_rs(service))
     assert service.should_copy_pages() is False
     assert repo.load_consent().page_copies is False
 
@@ -358,7 +403,7 @@ def test_page_copies_needs_research_consent_first(
     never reach the manager's ValueError."""
     service, _repo = _service(tmp_path, monkeypatch)
     _install_input(monkeypatch, ["4"])
-    screen.run(service)
+    screen.run(_rs(service))
     assert "research consent first" in capsys.readouterr().out
 
 
@@ -375,7 +420,7 @@ def test_export_with_no_research_database_says_so(
     service, _repo = _service(tmp_path, monkeypatch)
     monkeypatch.setattr(screen, "RESEARCH_DB_PATH", tmp_path / "absent.db")
     _install_input(monkeypatch, ["5"])
-    screen.run(service)
+    screen.run(_rs(service))
     assert "No research data" in capsys.readouterr().out
 
 
@@ -397,9 +442,8 @@ def test_export_defaults_to_csv_and_prints_the_bundle_path(
             bundle_digest="abc123",
         )
     )
-    monkeypatch.setattr(screen, "export_research_bundle", fake)
     _install_input(monkeypatch, ["5", ""])
-    screen.run(service)
+    screen.run(_rs(service, exporter=fake))
     fake.assert_called_once_with("csv")
     out = capsys.readouterr().out
     assert "aa_research_export_x" in out
@@ -460,13 +504,13 @@ def test_missing_key_screen_says_the_choice_is_remembered(
     is remembered and takes effect once the key exists."""
     service, _repo = _service(tmp_path, monkeypatch, salt=False)
     _install_input(monkeypatch, ["2", "y"])
-    screen.run(service)
+    screen.run(_rs(service))
     assert service.status().state is ResearchConsentState.ACTIVE, (
         "item 10: a grant with no environment variable provisions the key"
     )
     (tmp_path / "research_salt.txt").unlink()
     _install_input(monkeypatch, [""])
-    screen.run(service)
+    screen.run(_rs(service))
     out = capsys.readouterr().out
     status = service.status()
     assert status.state is ResearchConsentState.INACTIVE
@@ -482,7 +526,7 @@ def test_the_screen_prints_the_current_state_in_plain_words(
     terminal, verbatim from the wording module."""
     service, _repo = _service(tmp_path, monkeypatch)
     _install_input(monkeypatch, [""])  # blank at the menu quits
-    assert screen.run(service) == 0
+    assert screen.run(_rs(service)) == 0
     out = capsys.readouterr().out
     status = service.status()
     assert wording.status_headline(status) in out
@@ -497,10 +541,7 @@ def test_the_screen_shows_the_public_key_fingerprint(
     line with the fingerprint a contributor publishes. RED before item 10:
     the screen had no fingerprint line at all."""
     service, _repo = _service(tmp_path, monkeypatch)
-    monkeypatch.setattr(
-        screen, "research_public_key_fingerprint", lambda: "f" * 64
-    )
     _install_input(monkeypatch, [""])
-    screen.run(service)
+    screen.run(_rs(service, fingerprint="f" * 64))
     out = capsys.readouterr().out
     assert wording.public_key_line("f" * 64) in out

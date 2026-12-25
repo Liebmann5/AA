@@ -169,7 +169,7 @@ def test_gui_notes_follow_the_locale_and_never_crash__teeth(tmp_path):
     translator cannot take (it raised TypeError), or notes left in English
     because the GUI translator only knew the window's labels."""
     from auto_apply.adapters.primary.gui.strings import locale_text  # noqa: PLC0415
-    from auto_apply.application.services.i18n import configure_locale  # noqa: PLC0415
+    from auto_apply.domain.presentation.i18n import configure_locale  # noqa: PLC0415
 
     result = _service(tmp_path / "recent.json").build_query(
         build_request(surface="google", terms="Software Engineer", location="Seattle, WA")

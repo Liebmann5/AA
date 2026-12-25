@@ -30,13 +30,8 @@ from auto_apply.application.agent.context import SessionStatistics
 from auto_apply.application.agent.event_bus import EventBus
 from auto_apply.application.agent.state_machine import AgentState
 from auto_apply.application.services import session_controller as sc_module
-from auto_apply.application.services.autonomy import (
-    apply_autonomy,
-    autonomy_enabled_for_profile,
-)
 from auto_apply.application.services.session_controller import (
     _EVENT_KIND_MAP,
-    _LEGACY_ENTRY_TO_EXECUTION_MODE,
     _OUTCOME_KIND_MAP,
     _STREAM_TEXT_RENDERERS,
     AnsweredBy,
@@ -51,6 +46,7 @@ from auto_apply.domain.models.session_plan import (
     SessionPlan,
 )
 from auto_apply.domain.models.ui_contract import (
+    ENTRY_TO_EXECUTION_MODE,
     ActivityKind,
     ApprovalRequest,
     EntryPoint,
@@ -71,6 +67,10 @@ from auto_apply.domain.ports.interrupt_policy_port import (
     ProfileBasedInterruptPolicy,
 )
 from auto_apply.domain.ports.ui_port import UIPort
+from auto_apply.domain.services.autonomy_policy import (
+    apply_autonomy,
+    autonomy_enabled_for_profile,
+)
 
 _UI_CONTRACT_MODULE = "auto_apply.domain.models.ui_contract"
 
@@ -400,7 +400,7 @@ def test_dict_and_private_shim_agree_on_execution_mode_for_every_label() -> None
     ]
     for label, shim_name, raw in stamped_cases:
         entry = entry_point_from_label(label)
-        expected = _LEGACY_ENTRY_TO_EXECUTION_MODE[entry].value
+        expected = ENTRY_TO_EXECUTION_MODE[entry].value
 
         # Door 1: the dict shim — read the mode stamped on every seeded task.
         dict_controller = _controller()
@@ -436,7 +436,7 @@ def test_dict_and_private_shim_agree_on_execution_mode_for_every_label() -> None
     })
     assert (
         company_controller.orchestrator.session_plan.execution_mode
-        is _LEGACY_ENTRY_TO_EXECUTION_MODE[EntryPoint.COMPANY_PAGES]
+        is ENTRY_TO_EXECUTION_MODE[EntryPoint.COMPANY_PAGES]
     )
 
 
@@ -1576,7 +1576,10 @@ class TestCLIControl:
     def _startup(self, profile, repo):
         from auto_apply.adapters.primary.cli.startup import CLIStartup
 
-        return CLIStartup(profile_repo_factory=lambda **kw: repo)
+        services = MagicMock()
+        services.profile_repo = repo
+        services.create_profile_repo.return_value = repo
+        return CLIStartup(app_services=services)
 
     def test_enable_flow_asks_two_different_questions_and_applies__teeth(self, capsys) -> None:
         """TEETH: the enable path must ask exactly two differently-worded

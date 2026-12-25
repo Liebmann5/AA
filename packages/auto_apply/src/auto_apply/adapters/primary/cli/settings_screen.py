@@ -28,20 +28,20 @@ from typing import Any
 from pydantic import ValidationError
 
 from auto_apply.adapters.primary.cli.choice_prompt import ask_choice
-from auto_apply.application.services.answer_settings import (
+from auto_apply.domain.models.profile import UserProfile
+from auto_apply.domain.presentation.answer_settings import (
     effective_answer_settings,
     save_answer_settings,
     timing_choices,
     trust_choices,
 )
-from auto_apply.application.services.choice_field import Choice, choices_for
-from auto_apply.application.services.i18n import get_text
-from auto_apply.application.services.ui_schema import (
+from auto_apply.domain.presentation.choice_field import Choice, choices_for
+from auto_apply.domain.presentation.i18n import get_text
+from auto_apply.domain.presentation.ui_schema import (
     UIField,
     about_you_field_keys,
     build_ui_schema,
 )
-from auto_apply.domain.models.profile import UserProfile
 
 Ask = Callable[[str], str]
 Say = Callable[[str], None]

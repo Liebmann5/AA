@@ -23,14 +23,15 @@ dispatch, not the apply machinery.
 """
 from __future__ import annotations
 
-import threading
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+from auto_apply.application.agent.event_bus import EventBus
 from auto_apply.application.agent.orchestrator import AgentOrchestrator
-from auto_apply.application.agent.state_machine import AgentState, StateMachine
 from auto_apply.domain.models.capability_profile import ResolvedCapabilityProfile
 from auto_apply.domain.models.job import Job
+from auto_apply.domain.models.session_plan import SessionExecutionMode, SessionPlan
 from auto_apply.domain.models.task_priority import TaskPriority
 from auto_apply.domain.models.work_unit import TaskType, WorkUnit
 
@@ -74,30 +75,39 @@ class _FakeScheduler:
 
 
 def _build_orchestrator(scheduler: _FakeScheduler, scripted_queue: list, events: list):
-    """Partial orchestrator: only the attributes run() touches are injected."""
-    orch = AgentOrchestrator.__new__(AgentOrchestrator)
-    orch.running = True
-    orch.paused = False
-    orch.state_machine = StateMachine(initial_state=AgentState.IDLE)
-    orch._browser_monitor = None
-    orch._network_monitor = None
-    orch._watchdog = None
-    orch._progress = None
+    """Complete AgentOrchestrator built via __init__ with scripted queue and workflows."""
+    plan = SessionPlan(
+        session_id="round-flush",
+        execution_mode=SessionExecutionMode.DISCOVER_ONLY,
+    )
+    profile = MagicMock()
+    profile.profile_name = "flush-test"
+    profile.get_checkpoint_path.return_value = Path("unused_checkpoint.json")
+
+    registry = MagicMock()
+    registry.get_session_plan.return_value = plan
+    registry.discovery_requires_live_browser.return_value = False
+
+    task_queue = MagicMock()
+    db = MagicMock()
+    db.count_applied_since.return_value = 0
+
+    orch = AgentOrchestrator(
+        profile=profile,
+        resources=MagicMock(),
+        registry=registry,
+        task_queue=task_queue,
+        db=db,
+        event_bus=EventBus(),
+        session_plan=plan,
+        driver=None,
+        workflows={
+            "ApplicationsWorkflow": SimpleNamespace(batch_scheduler=scheduler),
+        },
+    )
     orch.checkpoint_manager = MagicMock()
     orch.checkpoint_manager.load.return_value = None
-    orch.task_queue = MagicMock()
-    orch.registry = MagicMock()
-    orch.registry.discovery_requires_live_browser.return_value = False
-    orch.context = MagicMock()
-    orch.event_bus = MagicMock()
-    orch._driver = None
-    orch._shutdown_lock = threading.Lock()   # run() now ends in shutdown()
-    orch._shutdown_complete = False
     orch._session_report = MagicMock()
-    orch._engines = {}
-    orch._workflows = {
-        "ApplicationsWorkflow": SimpleNamespace(batch_scheduler=scheduler),
-    }
     orch.IDLE_SLEEP_SECONDS = 0.01  # instance override of the class constant
 
     def _next_task():

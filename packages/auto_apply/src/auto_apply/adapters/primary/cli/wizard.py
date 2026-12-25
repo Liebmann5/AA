@@ -61,27 +61,19 @@ asserted on it are gone with it.
 
 from typing import TYPE_CHECKING
 
-# The EntryPoint→ExecutionMode mapping is read from the controller's private
-# table rather than re-invented here: it is the codebase's single answer to
-# "what does legacy 'direct' mean" (APPLY_ONLY, per the label-mapping fix's
-# documented history). A second table in this file is exactly the drift that
-# table exists to prevent. It is expected to move to
-# domain/models/ui_contract.py in a later stage; only this import changes then.
-from auto_apply.application.services.session_controller import (
-    _LEGACY_ENTRY_TO_EXECUTION_MODE,
-)
-from auto_apply.application.services.i18n import get_text
-from auto_apply.application.services.ui_schema import UIField, build_ui_schema
 from auto_apply.domain.models.profile import UserProfile
-from auto_apply.domain.models.session_plan import SessionExecutionMode
 from auto_apply.domain.models.search_query import AutomationPlatformOffer
+from auto_apply.domain.models.session_plan import SessionExecutionMode
 from auto_apply.domain.models.ui_contract import (
+    ENTRY_TO_EXECUTION_MODE,
     EntryPoint,
     SessionRequest,
     format_search_plan_preview,
     outcome_options_for_entry,
     provider_vocabulary,
 )
+from auto_apply.domain.presentation.i18n import get_text
+from auto_apply.domain.presentation.ui_schema import UIField, build_ui_schema
 
 if TYPE_CHECKING:
     from auto_apply.domain.models.profile import JobSearchPreferences
@@ -178,7 +170,7 @@ class CLIWizard:
         choice = input("  Select [1]: ").strip()
         if choice.isdigit() and 1 <= int(choice) <= len(options):
             return options[int(choice) - 1][1]
-        return _LEGACY_ENTRY_TO_EXECUTION_MODE[EntryPoint.SEARCH]
+        return ENTRY_TO_EXECUTION_MODE[EntryPoint.SEARCH]
 
     def _ask_outcome_for_urls(self) -> SessionExecutionMode:
         """Offers the exit axis for pasted links.
@@ -194,7 +186,7 @@ class CLIWizard:
         choice = input("  Select [1]: ").strip()
         if choice.isdigit() and 1 <= int(choice) <= len(options):
             return options[int(choice) - 1][1]
-        return _LEGACY_ENTRY_TO_EXECUTION_MODE[EntryPoint.DIRECT_URLS]
+        return ENTRY_TO_EXECUTION_MODE[EntryPoint.DIRECT_URLS]
 
     # ─────────────────────────────────────────────────────────────────────────
     # Engine selection (search path only)

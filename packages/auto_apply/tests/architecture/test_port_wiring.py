@@ -147,29 +147,12 @@ KNOWN_UNWIRED_PORTS: dict[str, tuple[str, str]] = {
         "WIRE-LATER",
         "same getattr-probe pattern as SupportsRawDriver",
     ),
-    "UIPort": (
-        "WIRE-LATER",
-        "structural satisfaction with no wrapper: SessionController satisfies "
-        "UIPort without importing it, so the port name appears in no other "
-        "file until the driving adapters are retyped. Delete when gui/app.py "
-        "and cli/startup.py type against UIPort at stage U4.",
-    ),
 }
 
 # Ceiling, not equality (R-E). A lower count is success.
-# Raised 22 → 23 for UIPort specifically: it is the first port satisfied
-# structurally by a class that does not import it (the no-wrapper design), so
-# its "no consumer" state is a consequence of the design, not a defect. The
-# ceiling comes back down to 22 when gui/app.py and cli/startup.py type
-# against UIPort at stage U4 and the UIPort entry is deleted.
-# ResearchConsentPort was raised 23 → 24 on 2026-10-01, ahead of its
-# consumers, and returned to 23 when the consent screens landed:
-# adapters/primary/cli/research_consent_screen.py consumes the port (a
-# runtime isinstance guard on the injected service — an executable use, so
-# the pin's R-B-2 rules count it).
-# Lowered 23 → 22 by the mouse tool's call 2: PageActionPrimitives is now
-# consumed through typed engine and handler signatures.
-MAX_EXEMPTIONS = 22
+# Lowered 22 → 21: UIPort is now consumed directly by typed primary CLI/GUI
+# adapter signatures alongside AppServices.
+MAX_EXEMPTIONS = 21
 
 
 # ─────────────────────────────────────────────────────────────────────────────

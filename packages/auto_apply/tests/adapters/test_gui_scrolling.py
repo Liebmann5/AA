@@ -85,6 +85,10 @@ class Repo:
     def list_profiles(self): return []
     def __getattr__(self, n): return lambda *a, **k: None
 
+class Services:
+    profile_repo = Repo()
+    def __getattr__(self, n): return lambda *a, **k: None
+
 def walk(w):
     for c in w.winfo_children():
         yield c; yield from walk(c)
@@ -94,7 +98,7 @@ def settle(w, s):
     while time.monotonic() < end:
         w.update(); time.sleep(0.01)
 
-app = AutoApplyApp(lambda p: None, lambda p, profile_repo=None: None, Repo())
+app = AutoApplyApp(Services())
 settle(app, 0.6)                       # the deferred bootstrap shows onboarding
 out = {}
 for size in ("900x700", "800x600"):

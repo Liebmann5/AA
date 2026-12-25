@@ -41,6 +41,8 @@ from auto_apply.domain.models.search_query import (
     platform_display_text,
     resolve_and_remember,
 )
+from auto_apply.domain.ports.app_services_port import QueryBuilderPort, SessionHandlePort
+from auto_apply.domain.ports.ui_port import UIPort
 
 __all__ = [
     "SearchBuilderWindow",
@@ -112,7 +114,7 @@ class SearchBuilderWindow(tk.Toplevel):
     def __init__(
         self,
         parent: tk.Misc,
-        builder: Any,
+        builder: QueryBuilderPort | UIPort | SessionHandlePort,
         *,
         translate: Callable[[str], str] | None = None,
     ) -> None:

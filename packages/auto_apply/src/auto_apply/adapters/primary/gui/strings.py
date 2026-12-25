@@ -10,7 +10,7 @@ Locale detection order:
     3. English fallback if the locale file is unavailable.
 """
 
-from auto_apply.application.services.i18n import configure_locale, get_text
+from auto_apply.domain.presentation.i18n import configure_locale, get_text
 
 
 def _tr(key: str, default: str) -> str:

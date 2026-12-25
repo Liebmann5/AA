@@ -3,7 +3,7 @@
 Predicate 13: "what locale is this?" Two call sites used to answer it with
 two different APIs and two different (broken) normalisations:
 
-  * application/services/i18n.py's detect_locale() split locale.getlocale()
+  * domain/presentation/i18n.py's detect_locale() split locale.getlocale()
     output naively, fabricating codes like ("c", "US") and
     ("english", "UNITED STATES") — then logged "locale file not found" for
     files those values could never name.
@@ -21,7 +21,7 @@ Windows note: locale.getlocale() on Windows reports English language names
 (e.g. 'English_United States'), not ISO codes. The two tables below map those
 English names to ISO codes. Entries are sourced from Microsoft's locale name
 registry and trimmed to the languages/regions AA's own UI language list
-(application/services/i18n.py LANGUAGE_DISPLAY_NAMES) already covers — they
+(domain/presentation/i18n.py LANGUAGE_DISPLAY_NAMES) already covers — they
 exist only because Windows cannot report codes directly, so they are a
 Windows-only shim, not a translation table.
 """

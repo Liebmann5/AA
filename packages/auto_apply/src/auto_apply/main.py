@@ -130,7 +130,7 @@ _pre_import_parse()
 
 from auto_apply.domain.models.ui_contract import parse_platform_names
 from auto_apply.infrastructure.logging_setup import setup_logging
-from auto_apply.infrastructure.composition_root import build_session
+from auto_apply.infrastructure.composition_root import build_app_services, build_session
 
 
 def _tk_install_hint() -> str:
@@ -183,7 +183,7 @@ def _missing_module_name(exc: ImportError) -> str:
     return ""
 
 
-def _handle_missing_gui_dependencies(exc: ImportError, profile_override) -> None:
+def _handle_missing_gui_dependencies(exc: ImportError, app_services, profile_override) -> None:
     """Route an ImportError from the GUI path honestly, then continue to the CLI.
 
     Principle 1: AA accommodates the user. The CLI is fully functional
@@ -219,12 +219,12 @@ def _handle_missing_gui_dependencies(exc: ImportError, profile_override) -> None
             "GUI dependency import failed (not tkinter): %s", exc, exc_info=True
         )
     launch_cli(
-        profile_repo_factory=build_session,
+        app_services=app_services,
         profile_override=profile_override,
     )
 
 
-def launch_gui(profile_repo, profile_override=None) -> None:
+def launch_gui(app_services, profile_override=None) -> None:
     """Imports and launches the graphical interface.
 
     Tkinter is imported lazily here so that CLI-only users on headless
@@ -234,35 +234,29 @@ def launch_gui(profile_repo, profile_override=None) -> None:
     plainly instead of being misdiagnosed as a missing Tk install.
 
     Args:
-        profile_repo: An initialized ProfileRepository.
+        app_services: Injected AppServices facade.
         profile_override: Optional profile name or path from ``--profile``.
     """
     try:
         from auto_apply.adapters.primary.gui.app import AutoApplyApp  # noqa: PLC0415
-        from auto_apply.infrastructure.composition_root import (  # noqa: PLC0415
-            CapabilitiesRegistry,
-            build_session_controller,
-        )
 
         app = AutoApplyApp(
-            build_registry=CapabilitiesRegistry.build,
-            create_controller=build_session_controller,
-            profile_repo=profile_repo,
+            app_services=app_services,
             profile_override=profile_override,
         )
         app.mainloop()
     except ImportError as exc:
-        _handle_missing_gui_dependencies(exc, profile_override)
+        _handle_missing_gui_dependencies(exc, app_services, profile_override)
     except Exception as exc:
         logging.critical("GUI crashed: %s", exc, exc_info=True)
         sys.exit(1)
 
 
-def launch_cli(profile_repo_factory, profile_override=None, platforms_override=None) -> None:
+def launch_cli(app_services, profile_override=None, platforms_override=None) -> None:
     """Launches the command-line interface.
 
     Args:
-        profile_repo_factory: Callable that returns a ProfileRepository.
+        app_services: Injected AppServices facade.
         profile_override: Optional profile name or path from ``--profile``.
         platforms_override: Optional platform tuple from ``--platforms``
             (() disables targeting; None leaves the question to the wizard).
@@ -271,7 +265,7 @@ def launch_cli(profile_repo_factory, profile_override=None, platforms_override=N
         from auto_apply.adapters.primary.cli.startup import CLIStartup  # noqa: PLC0415
 
         cli = CLIStartup(
-            profile_repo_factory=profile_repo_factory,
+            app_services=app_services,
             profile_override=profile_override,
             platforms_override=platforms_override,
         )
@@ -526,7 +520,7 @@ def _handle_research_summary() -> None:
     sys.exit(0)
 
 
-def _handle_research() -> None:
+def _handle_research(app_services) -> None:
     """Run the interactive research-consent screen and exit.
 
     Composition only, mirroring --label and --research-summary: every print
@@ -538,10 +532,10 @@ def _handle_research() -> None:
         run,
     )
 
-    sys.exit(run())
+    sys.exit(run(app_services.research))
 
 
-def _handle_verify_research(args) -> None:
+def _handle_verify_research(args, app_services) -> None:
     """Verify a research export bundle offline and exit (item 10, P6).
 
     Composition only, mirroring --label: every print lives in the CLI
@@ -551,10 +545,15 @@ def _handle_verify_research(args) -> None:
         run_verify_research,
     )
 
-    sys.exit(run_verify_research(Path(args.verify_research).expanduser()))
+    sys.exit(
+        run_verify_research(
+            Path(args.verify_research).expanduser(),
+            verifier=app_services.research.verify_bundle,
+        )
+    )
 
 
-def _handle_print_plan(args, profile_repo) -> None:
+def _handle_print_plan(args, app_services) -> None:
     """Print the session plan preview and exit (no session, no browser).
 
     Composition only — rendering lives in the CLI adapter, so this file's
@@ -564,10 +563,10 @@ def _handle_print_plan(args, profile_repo) -> None:
         run_print_plan,
     )
 
-    sys.exit(run_print_plan(args, profile_repo))
+    sys.exit(run_print_plan(args, app_services))
 
 
-def _handle_search(args, profile_repo) -> None:
+def _handle_search(args, app_services) -> None:
     """Build a search query (interactive or scripted), then exit.
 
     Composition only, mirroring --label: every print and every input lives
@@ -579,16 +578,18 @@ def _handle_search(args, profile_repo) -> None:
     from auto_apply.adapters.primary.cli.search_builder_screen import (  # noqa: PLC0415
         run_search,
     )
+    from auto_apply.domain.constants import TEMPLATE_PROFILE_NAME  # noqa: PLC0415
 
     profile = None
-    if profile_repo is not None:
-        try:
-            names = [n for n in profile_repo.list_profiles() if n != "default_profile"]
-            chosen = names[0] if names else "default_profile"
-            profile = profile_repo.load_profile(chosen)
-        except Exception:
-            profile = None
-    sys.exit(run_search(args, profile=profile))
+    profile_repo = app_services.profile_repo
+    try:
+        names = [n for n in profile_repo.list_profiles() if n != TEMPLATE_PROFILE_NAME]
+        chosen = names[0] if names else TEMPLATE_PROFILE_NAME
+        profile = profile_repo.load_profile(chosen)
+    except Exception:
+        profile = None
+    builder = app_services.build_query_builder(profile)
+    sys.exit(run_search(args, builder=builder))
 
 
 def _handle_label() -> None:
@@ -707,21 +708,9 @@ def _handle_uninstall(args) -> None:
     from auto_apply.adapters.primary.cli.lifecycle_screen import (  # noqa: PLC0415
         run_uninstall,
     )
-    from auto_apply.infrastructure.composition_root import (  # noqa: PLC0415
-        UninstallEnvironment,
-        build_research_consent,
-        export_research_bundle,
-        verify_research_bundle,
-    )
 
-    def _export_bundle(dest: Path, fmt: str = "csv") -> object:
-        return export_research_bundle(fmt, dest)
-
-    env = UninstallEnvironment.from_config(
-        consent_factory=build_research_consent,
-        export_bundle=_export_bundle,
-        verify_bundle=verify_research_bundle,
-    )
+    services = build_app_services()
+    engine = services.build_uninstall_engine()
     action: str | None = None
     dest = None
     if args.research_keep:
@@ -731,7 +720,7 @@ def _handle_uninstall(args) -> None:
     elif args.research_delete:
         action = "delete"
     code = run_uninstall(
-        env,
+        engine,
         dry_run=args.dry_run,
         assume_yes=args.yes,
         report_path=_expand(args.uninstall_report) if args.uninstall_report else None,
@@ -750,7 +739,7 @@ def _handle_install(args) -> None:
     STDERR; the report to stdout). The capability report at the end reuses
     _print_check_config (the same registry build --check-config uses) rather
     than guessing at detector APIs. Wording is single-source with the GUI
-    (application/services/lifecycle_wording.py).
+    (domain/services/lifecycle_wording.py).
 
     Exit codes: 0 success, 1 install error.
     """
@@ -760,18 +749,17 @@ def _handle_install(args) -> None:
     from auto_apply.adapters.primary.cli.lifecycle_screen import (  # noqa: PLC0415
         run_install,
     )
-    from auto_apply.infrastructure.composition_root import (  # noqa: PLC0415
+    from auto_apply.application.services.install.engine import (  # noqa: PLC0415
         InstallEnvironment,
-        load_pins,
     )
     from auto_apply.domain.config import IS_FROZEN  # noqa: PLC0415
 
-    def _prepare() -> InstallEnvironment:
-        pins = load_pins()
+    services = build_app_services()
+
+    def _prepare():
         source = _expand(args.source) if args.source else None
-        return InstallEnvironment(
-            root=_expand(args.root) if args.root else InstallEnvironment.default_root(),
-            pins=pins,
+        return services.build_install_engine(
+            root=_expand(args.root) if args.root else None,
             source=source,
             project_origin="preexisting" if source else "aa",
             offline=args.offline,
@@ -1224,6 +1212,7 @@ def main() -> None:
     # 3. Initialize Infrastructure
     try:
         profile_repo = build_session()
+        app_services = build_app_services(profile_repo=profile_repo)
     except Exception as exc:
         logger.critical(
             "Infrastructure initialization failed: %s", exc, exc_info=True
@@ -1244,7 +1233,7 @@ def main() -> None:
 
     # 4d. Research consent screen (interactive; exits when the user quits)
     if args.research:
-        _handle_research()
+        _handle_research(app_services)
 
     # 4e. Replay (exits when done — no session started)
     if args.replay:
@@ -1252,11 +1241,11 @@ def main() -> None:
 
     # 4f. Research bundle verification (exits when done — no session started)
     if args.verify_research:
-        _handle_verify_research(args)
+        _handle_verify_research(args, app_services)
 
     # 4h. Plan preview (exits after printing — no session, no browser)
     if args.print_plan:
-        _handle_print_plan(args, profile_repo)
+        _handle_print_plan(args, app_services)
 
     # 4g. Search builder (exits after building — no session started)
     if (
@@ -1275,7 +1264,7 @@ def main() -> None:
         or args.search_open
         or args.search_keep
     ):
-        _handle_search(args, profile_repo)
+        _handle_search(args, app_services)
 
     # 5. Profile encryption mode (exits after encryption)
     if args.encrypt_profile:
@@ -1292,14 +1281,14 @@ def main() -> None:
     if args.cli:
         logger.info("Initializing CLI startup sequence...")
         launch_cli(
-            profile_repo_factory=build_session,
+            app_services=app_services,
             profile_override=profile_override,
             platforms_override=parse_platform_names(args.platforms),
         )
     else:
         logger.info("Launching GUI")
         launch_gui(
-            profile_repo=profile_repo,
+            app_services=app_services,
             profile_override=profile_override,
         )
 

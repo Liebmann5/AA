@@ -24,16 +24,11 @@ from auto_apply.application.services.research_consent import ResearchConsentMana
 from auto_apply.application.services.uninstall.engine import (
     UninstallEngine,
     UninstallEnvironment,
-    UninstallRefused,
 )
 from auto_apply.application.services.uninstall.finisher import (
     build_payload,
     run_finisher,
     validate_payload,
-)
-from auto_apply.application.services.uninstall.model import (
-    ResearchDecision,
-    UninstallDecision,
 )
 from auto_apply.application.services.uninstall.scoping import (
     OutOfScopeError,
@@ -45,6 +40,11 @@ from auto_apply.domain.constants import (
     WITHDRAWAL_NOTICE_FILENAME,
 )
 from auto_apply.domain.models.consent import ConsentRecord
+from auto_apply.domain.models.lifecycle import (
+    ResearchDecision,
+    UninstallDecision,
+    UninstallRefused,
+)
 from auto_apply.domain.services import research_consent_text
 
 

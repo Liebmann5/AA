@@ -17,13 +17,11 @@ from pathlib import Path
 
 from auto_apply.adapters.primary.cli import wizard as cli_wizard
 from auto_apply.adapters.primary.gui import wizard as gui_wizard
-from auto_apply.application.services.session_controller import (
-    _LEGACY_ENTRY_TO_EXECUTION_MODE,
-)
 from auto_apply.domain.models.session_plan import SessionExecutionMode, SessionPlan
 from auto_apply.domain.models import ui_contract
 from auto_apply.domain.models.ui_contract import (
     ENTRY_POINT_LABELS,
+    ENTRY_TO_EXECUTION_MODE,
     EntryPoint,
     SessionRequest,
     outcome_options_for_entry,
@@ -124,9 +122,9 @@ def test_menu_default_matches_legacy_meaning_for_every_entry() -> None:
     to stay equal rather than trusted to stay equal."""
     for entry in EntryPoint:
         menu_default = outcome_options_for_entry(entry)[0][1]
-        assert menu_default is _LEGACY_ENTRY_TO_EXECUTION_MODE[entry], (
+        assert menu_default is ENTRY_TO_EXECUTION_MODE[entry], (
             f"{entry.name}: menu default {menu_default.value} != legacy "
-            f"{_LEGACY_ENTRY_TO_EXECUTION_MODE[entry].value}"
+            f"{ENTRY_TO_EXECUTION_MODE[entry].value}"
         )
 
 

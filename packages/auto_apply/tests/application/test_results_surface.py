@@ -543,7 +543,7 @@ def test_discovery_outcome_lines_render_blocked_engines_and_counts__teeth() -> N
     """TEETH: blocked engines (with their reason, or a stated "no reason"),
     the off-shape counts and the budget skips all render with their values.
     Mutation caught: a dropped line, a dropped value, or a blank reason."""
-    from auto_apply.application.services.i18n import configure_locale, get_text  # noqa: PLC0415
+    from auto_apply.domain.presentation.i18n import configure_locale, get_text  # noqa: PLC0415
     from auto_apply.domain.models.ui_contract import format_discovery_outcome_lines  # noqa: PLC0415
 
     configure_locale(language="en")
@@ -568,7 +568,7 @@ def test_discovery_outcome_lines_are_empty_when_nothing_happened() -> None:
 def test_discovery_outcome_lines_follow_the_locale__teeth() -> None:
     """TEETH: the block renders in Spanish through the real locale.
     Mutation caught: hard-coded English, or an es.json key missing."""
-    from auto_apply.application.services.i18n import configure_locale, get_text  # noqa: PLC0415
+    from auto_apply.domain.presentation.i18n import configure_locale, get_text  # noqa: PLC0415
     from auto_apply.domain.models.ui_contract import format_discovery_outcome_lines  # noqa: PLC0415
 
     try:
@@ -586,7 +586,7 @@ def test_both_results_surfaces_render_the_outcome_from_one_formatter__teeth() ->
     the CLI results printer calls the same formatter. Mutation caught: either
     surface dropping the block, or growing its own copy of it."""
     from auto_apply.adapters.primary.gui import app as gui_app  # noqa: PLC0415
-    from auto_apply.application.services.i18n import configure_locale  # noqa: PLC0415
+    from auto_apply.domain.presentation.i18n import configure_locale  # noqa: PLC0415
     from auto_apply.domain.models.ui_contract import format_discovery_outcome_lines  # noqa: PLC0415
 
     configure_locale(language="en")

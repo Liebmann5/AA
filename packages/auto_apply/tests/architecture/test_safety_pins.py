@@ -173,128 +173,11 @@ def test_print_sites_outside_the_primary_adapters() -> None:
 
 # ── RATCHET: how far a primary adapter may reach ─────────────────────────────
 #
-# A primary adapter may import domain.* (ports and models are the contract)
-# and its own siblings. Everything below is what it reaches past that today.
-# Stage U4 drives this to empty by retyping both surfaces against UIPort.
+# A primary adapter may import domain.* (ports, models, presentation, services)
+# and its own primary-adapter siblings. All reaches into application.* and
+# infrastructure.* have been closed; EXPECTED_REACHES is now permanently empty.
 #
-EXPECTED_REACHES: dict[str, set[str]] = {
-    # The research-consent screen reaches the wiring layer for the consent
-    # service factory and the export helper (composition_root) — the same
-    # precedent as cli/startup.py below. It may NOT import the secondary
-    # exporter itself; that is why export_research_bundle exists.
-    "cli/research_consent_screen.py": {
-        "auto_apply.infrastructure.composition_root",
-    },
-    "cli/startup.py": {
-        "auto_apply.application.services.autonomy",
-        # i18n: the CLI configures the locale before its first question.
-        "auto_apply.application.services.i18n",
-        "auto_apply.application.services.session_controller",
-        "auto_apply.infrastructure.composition_root",
-    },
-    "cli/wizard.py": {
-        # i18n: the platform question and the plan preview are translated.
-        "auto_apply.application.services.i18n",
-        "auto_apply.application.services.session_controller",
-        "auto_apply.application.services.ui_schema",
-    },
-    "cli/plan_screen.py": {
-        # The print-the-plan screen reaches the wiring layer for the
-        # pre-session preview factory (the search-screen precedent) and
-        # application.services.i18n for its translated text.
-        "auto_apply.application.services.i18n",
-        "auto_apply.infrastructure.composition_root",
-    },
-    "gui/app.py": {
-        # First-run setup asks the answer-review choices (ADR-026) with the
-        # shared definition — the same as Settings → Answers and the CLI.
-        "auto_apply.application.services.answer_settings",
-        "auto_apply.application.services.profile_validator",
-        "auto_apply.application.services.session_controller",
-        "auto_apply.application.services.ui_schema",
-        "auto_apply.infrastructure.composition_root",
-    },
-    "gui/dashboard.py": {
-        "auto_apply.application.services.session_controller",
-        # The approval window speaks the person's language and honours their
-        # presentation settings (text size, high contrast): the two
-        # presentation services, the same category as gui/strings.py's i18n.
-        "auto_apply.application.services.accessibility",
-        "auto_apply.application.services.i18n",
-    },
-    "cli/choice_prompt.py": {
-        # The terminal twin of gui/choice_widget.py: the shared choice rules.
-        "auto_apply.application.services.choice_field",
-    },
-    "cli/settings_screen.py": {
-        # The terminal twin of the GUI settings editor (ruling C): the same
-        # presentation helpers — the About-you field list (ui_schema), the
-        # choice rules (choice_field), the answer-review settings
-        # (answer_settings) — and i18n for its translated words.
-        "auto_apply.application.services.answer_settings",
-        "auto_apply.application.services.choice_field",
-        "auto_apply.application.services.i18n",
-        "auto_apply.application.services.ui_schema",
-    },
-    "cli/dashboard.py": {
-        # The terminal twin: translated prompts and option labels, and the
-        # screen-reader / reduced-motion output (docs/adr/024).
-        "auto_apply.application.services.accessibility",
-        "auto_apply.application.services.i18n",
-    },
-    "cli/research_verify.py": {
-        # The verify-research screen reaches the wiring layer for the
-        # verifier helper (composition_root.verify_research_bundle) — the
-        # same precedent as research_consent_screen above. It may NOT
-        # import the secondary verifier itself.
-        "auto_apply.infrastructure.composition_root",
-    },
-    "cli/search_builder_screen.py": {
-        # The search screen reaches the wiring layer for the pre-session
-        # builder factory (composition_root.build_query_builder) — the
-        # consent-screen precedent — and application.services.i18n for its
-        # locale path: the first CLI screen with translated chrome (the
-        # consent screen's text is untranslatable by design).
-        "auto_apply.infrastructure.composition_root",
-        "auto_apply.application.services.i18n",
-    },
-    "cli/lifecycle_screen.py": {
-        # The install/uninstall screen reaches the wiring layer for the
-        # lifecycle engines and wording (composition_root) — the same
-        # precedent as research_consent_screen above.
-        "auto_apply.infrastructure.composition_root",
-    },
-    "gui/lifecycle_window.py": {
-        # The GUI twin of cli/lifecycle_screen.py; same precedent.
-        "auto_apply.infrastructure.composition_root",
-    },
-    "gui/research_window.py": {
-        # The research window reaches the wiring layer for the export
-        # helper (composition_root) — the same precedent as the CLI
-        # consent screen above. It may NOT import the secondary exporter.
-        "auto_apply.infrastructure.composition_root",
-    },
-    "gui/settings_editor.py": {
-        "auto_apply.application.services.ui_schema",
-        "auto_apply.infrastructure.composition_root",
-        # Presentation helpers both surfaces share — ui_schema's category, not
-        # orchestration: one definition of a multiple-choice field
-        # (choice_field) and of the answer-review settings (answer_settings),
-        # so the GUI and CLI cannot offer or save different things (ADR-026).
-        "auto_apply.application.services.answer_settings",
-        "auto_apply.application.services.choice_field",
-    },
-    "gui/choice_widget.py": {
-        # The GUI's drop-down over the shared choice rules (see above).
-        "auto_apply.application.services.choice_field",
-    },
-    "gui/strings.py": {
-        "auto_apply.application.services.i18n",
-    },
-    "gui/wizard.py": {
-        "auto_apply.application.services.autonomy",
-    },
-}
+EXPECTED_REACHES: dict[str, set[str]] = {}
 
 _ALLOWED_PREFIXES = ("auto_apply.domain.", "auto_apply.adapters.primary.")
 
@@ -345,7 +228,10 @@ def test_both_surfaces_are_counted_by_the_reach_ratchet(surface: str) -> None:
     ratchet above by accident. Ruling C says both surfaces are first-class;
     this asserts the instrument treats them that way.
     """
-    scanned = {k.split("/")[0] for k in _reaches()}
+    scanned = {
+        p.relative_to(PRIMARY).as_posix().split("/")[0]
+        for p in _py_files(PRIMARY)
+    }
     assert surface in scanned, (
         f"the reach scan found no {surface} modules at all — the walk is "
         "broken, and the ratchet above is passing for the wrong reason"

@@ -22,7 +22,7 @@ from auto_apply.application.agent.orchestrator import AgentOrchestrator
 from auto_apply.application.services.auditing.degradation_detector import (
     SilentDegradationDetector,
 )
-from auto_apply.application.services.i18n import configure_locale, get_text
+from auto_apply.domain.presentation.i18n import configure_locale, get_text
 from auto_apply.application.services.session_controller import SessionController
 from auto_apply.application.workflows.discovery_workflow import (
     DiscoveryWorkflow,

@@ -91,7 +91,7 @@ def test_probe_source_verifies_tcl_not_just_tkinter_import() -> None:
 
 
 def _linux_extras(py: tuple[int, int]) -> dict[str, tuple[bool, str]]:
-    from auto_apply.application.services.install.engine import extra_support
+    from auto_apply.domain.models.lifecycle import extra_support
 
     return extra_support("linux", "x86_64", None, python_version=py)
 
@@ -141,7 +141,7 @@ def test_os_blocked_extra_does_not_downgrade_newest_host() -> None:
     """GUARD: an extra blocked by the OS on every Python (captcha on macOS)
     causes a tie in lost extras, so newest supported host (3.15) still wins
     and reports the loss plainly."""
-    from auto_apply.application.services.install.engine import extra_support
+    from auto_apply.domain.models.lifecycle import extra_support
 
     mac_extras = lambda py: extra_support("darwin", "arm64", (14, 0), python_version=py)  # noqa: E731
     choice = _choose(

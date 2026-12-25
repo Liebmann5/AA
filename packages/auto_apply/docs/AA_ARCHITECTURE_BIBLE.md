@@ -1752,7 +1752,7 @@ See Section 14.3.
 
 | ID | Description | Notes |
 |---|---|---|
-| P3-1 | `pluggy` plugin system | See Section 1 peer discussion |
+| P3-1 | Typed ports-and-adapters extension seam | YAML descriptors + composition-root registration (zero runtime plugin framework) |
 | P3-2 | CDP DOM snapshot adapter (stealth extraction) | See Issue #91 |
 | P3-3 | Telemetry-based browser cascade learning | See Issue #4 |
 | P3-4 | `sentence-transformers` semantic matching | See Issue #75 |
@@ -1836,7 +1836,7 @@ This is what makes AA learn over time without requiring any code changes.
 From the provided tool list, recommended integration order:
 
 **Immediate value (align with existing architecture):**
-- `pluggy` — for the plugin system (P3-1)
+- Typed `Protocol` ports + YAML descriptors — for extensible adapter registration without third-party plugin frameworks (P3-1)
 - `psutil` — for low-resource detection (already partially used)
 - `Parsel` — as alternative to BS4 for XPath/CSS (drop-in upgrade to static adapter)
 - `HTTPX` — for async-capable HTTP client (upgrade to `UrllibHTTPClient`)
@@ -2098,7 +2098,7 @@ The six properties AA must demonstrate:
 - [ ] All documented features work as described in the Bible
 
 **Artifacts Reusable** (for top-tier venue):
-- [ ] `pluggy`-based plugin system so researchers can add ATS adapters without core changes
+- [ ] Typed ports-and-adapters + YAML descriptor extension guide so researchers can add ATS adapters without core changes
 - [ ] Docker image with all dependencies pinned
 - [ ] `--seed N` flag for deterministic execution
 - [ ] `--profile` flag writing structured JSON performance output
@@ -2353,7 +2353,7 @@ No dependencies on previous phases except Phase 1 (browser must work).
 2. Engine registry YAMLs (google.yaml, bing.yaml, duckduckgo.yaml)
 3. ATS site-search query builder + `ATSSerpStrategy`
 4. Database wipe/corruption recovery in `run.bat wipe`
-5. `pluggy` plugin registration for ATS adapters
+5. Declarative YAML descriptor + composition-root registration for ATS adapters
 6. CAPTCHA solver API hook in `ResolutionPort`
 7. Cover letter LLM generation (behind `enable_cover_letter_generation` flag)
 8. DuckDuckGo provider

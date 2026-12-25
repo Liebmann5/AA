@@ -129,6 +129,7 @@ import os
 import threading
 import uuid
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum, auto
@@ -139,10 +140,6 @@ from typing import TYPE_CHECKING, Any
 from auto_apply.application.agent.event_bus import unique_new_count
 from auto_apply.application.agent.orchestrator import AgentOrchestrator
 from auto_apply.application.agent.state_machine import AgentState
-from auto_apply.application.services.autonomy import (
-    apply_autonomy,
-    autonomy_enabled_for_profile,
-)
 from auto_apply.application.services.data_processing.submit_intent_journal import (
     ArmRefused,
 )
@@ -163,8 +160,13 @@ from auto_apply.domain.models.search_query import (
 from auto_apply.domain.models.session_plan import SessionExecutionMode, SessionPlan
 from auto_apply.domain.models.session_report import SessionReport
 from auto_apply.domain.models.task_priority import TaskPriority
+from auto_apply.domain.services.autonomy_policy import (
+    apply_autonomy,
+    autonomy_enabled_for_profile,
+)
 from auto_apply.domain.services.person_time import known_mode, person_timeout
 from auto_apply.domain.models.ui_contract import (
+    ENTRY_TO_EXECUTION_MODE,
     ActivityKind,
     ApprovalRequest,
     BlockedEngine,
@@ -200,6 +202,14 @@ if TYPE_CHECKING:
     from auto_apply.application.services.research_consent import ResearchConsentManager
 
 logger = logging.getLogger(__name__)
+
+_default_connectivity_probe: Callable[[str], bool] | None = None
+
+
+def set_default_connectivity_probe(probe: Callable[[str], bool] | None) -> None:
+    """Register the process-default HTTP connectivity probe callable."""
+    global _default_connectivity_probe
+    _default_connectivity_probe = probe
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -531,6 +541,7 @@ class SessionController:
         query_builder: "QueryBuilderService | None" = None,
         plan_previewer=None,
         submit_journal: "SubmitIntentJournal | None" = None,
+        connectivity_probe: Callable[[str], bool] | None = None,
     ) -> None:
         """Stores pre-built dependencies and starts the event-fed projections.
 
@@ -562,6 +573,7 @@ class SessionController:
         self._plan_previewer = plan_previewer
         #: The profile's submission journal (Phase 0); reconciled at startup.
         self._submit_journal = submit_journal
+        self._connectivity_probe = connectivity_probe
         # Automation outcome accumulators (event-fed; read by summary()).
         self._blocked_engines: list[BlockedEngine] = []
         self._discovery_outcome_counts = {
@@ -1145,7 +1157,7 @@ class SessionController:
         entry = entry_point_from_label(str(ui_config.get("mode", "discovery")))
 
         # Label-derived default first; an explicit key overrides it.
-        execution_mode = _LEGACY_ENTRY_TO_EXECUTION_MODE[entry]
+        execution_mode = ENTRY_TO_EXECUTION_MODE[entry]
         if "execution_mode" in ui_config:
             try:
                 execution_mode = SessionExecutionMode(
@@ -1315,7 +1327,7 @@ class SessionController:
     def _seed_discovery_tasks(self, raw_input: str) -> int:
         """DEPRECATED shim — delegates to :meth:`_seed_search_tasks`.
 
-        Reads ``_LEGACY_ENTRY_TO_EXECUTION_MODE[EntryPoint.SEARCH]`` — the
+        Reads ``ENTRY_TO_EXECUTION_MODE[EntryPoint.SEARCH]`` — the
         SAME table the dict shim reads — so 'discovery' resolves to exactly
         one execution_mode no matter which door the caller uses.
         """
@@ -1323,7 +1335,7 @@ class SessionController:
         return self._seed_search_tasks(
             SessionRequest(
                 entry=EntryPoint.SEARCH,
-                execution_mode=_LEGACY_ENTRY_TO_EXECUTION_MODE[EntryPoint.SEARCH],
+                execution_mode=ENTRY_TO_EXECUTION_MODE[EntryPoint.SEARCH],
                 keywords=keywords,
             )
         )
@@ -1331,7 +1343,7 @@ class SessionController:
     def _seed_direct_apply_tasks(self, raw_input: str) -> int:
         """DEPRECATED shim — the merged seeder with the table-derived apply mode.
 
-        Reads ``_LEGACY_ENTRY_TO_EXECUTION_MODE[EntryPoint.DIRECT_URLS]`` —
+        Reads ``ENTRY_TO_EXECUTION_MODE[EntryPoint.DIRECT_URLS]`` —
         the SAME table the dict shim reads — so 'direct' resolves to exactly
         one execution_mode no matter which door the caller uses. Produces
         exactly the legacy payloads: priority 1, next_task APPLY,
@@ -1340,7 +1352,7 @@ class SessionController:
         return self._seed_link_tasks(
             SessionRequest(
                 entry=EntryPoint.DIRECT_URLS,
-                execution_mode=_LEGACY_ENTRY_TO_EXECUTION_MODE[
+                execution_mode=ENTRY_TO_EXECUTION_MODE[
                     EntryPoint.DIRECT_URLS
                 ],
                 urls=tuple(self._parse_links(raw_input)),
@@ -1350,7 +1362,7 @@ class SessionController:
     def _seed_vet_tasks(self, raw_input: str) -> int:
         """DEPRECATED shim — the merged seeder with the table-derived vet mode.
 
-        Reads ``_LEGACY_ENTRY_TO_EXECUTION_MODE[EntryPoint.VET_URLS]`` —
+        Reads ``ENTRY_TO_EXECUTION_MODE[EntryPoint.VET_URLS]`` —
         the SAME table the dict shim reads — so legacy 'vet' resolves to
         exactly one execution_mode no matter which door the caller uses.
         It previously hardcoded FULL_PIPELINE here while the table said
@@ -1361,7 +1373,7 @@ class SessionController:
         return self._seed_link_tasks(
             SessionRequest(
                 entry=EntryPoint.VET_URLS,
-                execution_mode=_LEGACY_ENTRY_TO_EXECUTION_MODE[
+                execution_mode=ENTRY_TO_EXECUTION_MODE[
                     EntryPoint.VET_URLS
                 ],
                 urls=tuple(self._parse_links(raw_input)),
@@ -1371,14 +1383,14 @@ class SessionController:
     def _seed_company_tasks(self, raw_input: str) -> int:
         """DEPRECATED shim — delegates to :meth:`_seed_company_urls`.
 
-        Builds the request with ``_LEGACY_ENTRY_TO_EXECUTION_MODE
+        Builds the request with ``ENTRY_TO_EXECUTION_MODE
         [EntryPoint.COMPANY_PAGES]`` — the SAME table the dict shim reads —
         so 'company' resolves to exactly one execution_mode no matter which
         door the caller uses.
         """
         request = SessionRequest(
             entry=EntryPoint.COMPANY_PAGES,
-            execution_mode=_LEGACY_ENTRY_TO_EXECUTION_MODE[
+            execution_mode=ENTRY_TO_EXECUTION_MODE[
                 EntryPoint.COMPANY_PAGES
             ],
             urls=tuple(self._parse_links(raw_input)),
@@ -2660,36 +2672,33 @@ class SessionController:
     def _check_network_connectivity(self) -> bool:
         """Quick connectivity check before seeding tasks.
 
-        Tries to reach known stable endpoints. Logs a warning if unreachable
-        but does not block the session (static mode works offline).
+        Tries to reach known stable endpoints via the injected connectivity
+        probe callable. Logs a warning if unreachable but does not block the
+        session (static mode works offline).
 
         Returns:
             True if at least one test URL is reachable.
         """
-        import urllib.request
-
+        probe = (
+            self._connectivity_probe
+            if self._connectivity_probe is not None
+            else _default_connectivity_probe
+        )
         test_urls = [
             "https://www.google.com",
             "https://httpbin.org/status/200",
             "https://www.bing.com",
         ]
-        for url in test_urls:
-            try:
-                req = urllib.request.Request(
-                    url,
-                    method="HEAD",
-                    headers={
-                        "User-Agent": "connectivity-check/1.0",
-                    },
-                )
-                with urllib.request.urlopen(req, timeout=5):
-                    pass
-                logger.debug(
-                    "Network check: connectivity OK via %s", url
-                )
-                return True
-            except Exception:
-                continue
+        if probe is not None:
+            for url in test_urls:
+                try:
+                    if probe(url):
+                        logger.debug(
+                            "Network check: connectivity OK via %s", url
+                        )
+                        return True
+                except Exception:
+                    continue
 
         logger.warning(
             "Network check: cannot reach internet. "
@@ -2702,59 +2711,6 @@ class SessionController:
 # ─────────────────────────────────────────────────────────────────────────────
 # Module-level helpers
 # ─────────────────────────────────────────────────────────────────────────────
-
-
-# The label → execution-mode translation table for the legacy dict shim.
-# THIS TABLE IS LOAD-BEARING, and every door reads it (the dict shim via
-# _request_from_legacy_dict; every private shim reads its own row). It has
-# already gone wrong twice — read the history before editing any row.
-#
-#   VET_URLS → VET_AND_APPLY
-#       Legacy 'vet' meant "vet these URLs first, then apply to the ones
-#       that pass" — the original initialize_session docstring documented
-#       the mode as 'Newline-separated job URLs to vet before applying',
-#       and _seed_vet_tasks said passed URLs 'become APPLY tasks
-#       automatically via the orchestrator'. VET_AND_APPLY
-#       (includes_vetting=True, includes_application=True) reproduces
-#       exactly that: the merged seeder derives next_task="VET",
-#       skip_vetting=False, priority=3, and passed jobs are enqueued for
-#       application downstream.
-#
-#       REVISION HISTORY — this row was VET_ONLY for one revision (the
-#       2026-09 label-mapping fix). That was wrong: VET_ONLY has
-#       includes_application=False, which structurally prevents
-#       application, silently narrowing a mode whose whole point was
-#       apply-after-vetting. The enum name read like "vet, only"; the
-#       legacy docstring read like "vet, then apply". The docstring wins.
-#
-#       VET_ONLY remains the right mode ONLY if someone deliberately wants
-#       a vet mode that structurally cannot submit. That is a DIFFERENT
-#       EntryPoint (its own row, its own label), not a reinterpretation of
-#       this one. Do not change this row to get no-submit behavior; add
-#       the entry point.
-#
-#   DIRECT_URLS → APPLY_ONLY
-#       Legacy 'direct' and 'direct_links' meant "apply to these pasted
-#       URLs immediately, no vetting" (the original _seed_direct_apply_tasks
-#       produced priority 1, next_task="APPLY", skip_vetting=True).
-#       APPLY_ONLY is includes_vetting=False / includes_application=True,
-#       which reproduces all three: applies_directly=True, next_task="APPLY",
-#       skip_vetting=True, and seed_priority yields 1.
-#
-#   SEARCH → FULL_PIPELINE
-#       Legacy 'discovery' ran discover → vet → apply end to end.
-#
-#   COMPANY_PAGES → FULL_PIPELINE
-#       Legacy 'company' likewise ran the full pipeline.
-#
-# An explicit "execution_mode" key in the legacy dict overrides the row,
-# per the maintainer's instruction in the label-mapping fix.
-_LEGACY_ENTRY_TO_EXECUTION_MODE: dict[EntryPoint, SessionExecutionMode] = {
-    EntryPoint.SEARCH: SessionExecutionMode.FULL_PIPELINE,
-    EntryPoint.DIRECT_URLS: SessionExecutionMode.APPLY_ONLY,
-    EntryPoint.VET_URLS: SessionExecutionMode.VET_AND_APPLY,
-    EntryPoint.COMPANY_PAGES: SessionExecutionMode.FULL_PIPELINE,
-}
 
 
 def _legacy_mode_label(entry: EntryPoint) -> str:
