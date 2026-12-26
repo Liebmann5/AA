@@ -916,11 +916,19 @@ class AutoApplyApp(tk.Tk):
 
     def _export_profile_dialog(self) -> None:
         """Export the active profile as plaintext JSON outside the repository tree."""
+        from auto_apply.domain.options.models import PolicyViolationError  # noqa: PLC0415
+
         if self.profile is None:
             messagebox.showinfo(
                 "No profile loaded",
                 "Load or create a profile before exporting.",
             )
+            return
+        try:
+            self._repo.check_plaintext_export_allowed()
+        except PolicyViolationError as exc:
+            logger.warning("Profile export blocked by policy: %s", exc)
+            messagebox.showerror("Export blocked by policy", str(exc))
             return
         default_export_dir = USER_DATA_DIR / "exports"
         try:

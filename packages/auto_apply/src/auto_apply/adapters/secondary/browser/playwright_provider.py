@@ -79,7 +79,7 @@ class PlaywrightProvider:
             raise RuntimeError("playwright package is not installed") from exc
 
         browser_type = config.get("browser_type", "chromium").lower()
-        portable = self.portable_executable(browser_type)
+        portable = self.portable_executable(browser_type, config)
 
         # ----- idempotency guard: warn once per missing binary ----------------
         # A portable Chromium (USB drive) replaces Playwright's own download.
@@ -150,13 +150,21 @@ class PlaywrightProvider:
     # ── Internal helpers ──────────────────────────────────────────────────────
 
     @staticmethod
-    def portable_executable(browser_type: str) -> str | None:
+    def portable_executable(
+        browser_type: str,
+        config: dict | None = None,
+    ) -> str | None:
         """A portable Chromium-family browser for a Chromium launch, or None.
 
         ``AA_BROWSER_BINARY_PATH`` naming an existing Chrome, Chromium, Edge
         or Brave executable (a browser carried on a USB drive). Firefox and
         WebKit need Playwright's own patched builds, so they never use it.
         """
+        if isinstance(config, dict) and (
+            config.get("allow_custom_browser_binaries", True) is False
+            or config.get("allow_environment_overrides", True) is False
+        ):
+            return None
         if browser_type not in {"chromium", "chrome"}:
             return None
         from auto_apply.adapters.secondary.os.detectors import (  # noqa: PLC0415

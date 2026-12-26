@@ -77,12 +77,15 @@ def _offers(n: int) -> tuple[Any, ...]:
 #: how AA really runs; any Tk failure there still fails this test.
 _ONBOARDING_CHECK = r"""
 import json, sys, time
+from pathlib import Path
 from tkinter import ttk
 from auto_apply.adapters.primary.gui import scrolling
 from auto_apply.adapters.primary.gui.app import AutoApplyApp
 
 class Repo:
+    storage_dir = Path(".")
     def list_profiles(self): return []
+    def check_plaintext_export_allowed(self): return None
     def __getattr__(self, n): return lambda *a, **k: None
 
 class Services:

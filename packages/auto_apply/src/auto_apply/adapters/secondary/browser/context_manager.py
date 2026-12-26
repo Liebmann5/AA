@@ -8,6 +8,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+from auto_apply.domain.options.models import PolicyViolationError
 from auto_apply.domain.ports.browser_port import BrowserInterface
 from auto_apply.domain.types import Locator
 
@@ -17,8 +18,9 @@ logger = logging.getLogger(__name__)
 class ContextManager:
     """Manages the active context (Frame/Window/ShadowRoot) of the browser."""
 
-    def __init__(self, browser: BrowserInterface) -> None:
+    def __init__(self, browser: BrowserInterface, policy_guard: Any | None = None) -> None:
         self.browser = browser
+        self._policy_guard: Any | None = policy_guard
         self.main_window = self._get_current_window_handle()
         self.known_windows: set[str] = {self.main_window} if self.main_window else set()
 
@@ -106,7 +108,17 @@ class ContextManager:
                 logger.info("ContextManager: Switching to new tab %s", target)
                 raw.switch_to.window(target)
                 self.known_windows.add(target)
+                if self._policy_guard is not None:
+                    landed_url = getattr(self.browser, "current_url", "") or ""
+                    if isinstance(landed_url, str) and landed_url:
+                        try:
+                            self._policy_guard.check_navigation_url(landed_url)
+                        except PolicyViolationError:
+                            self.close_current_tab_and_return()
+                            raise
                 return True
+        except PolicyViolationError:
+            raise
         except Exception as e:
             logger.error("Tab switch failed: %s", e)
 

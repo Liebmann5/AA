@@ -350,7 +350,8 @@ def _print_check_config(profile_repo) -> None:
     print(f" Tools available   : {env.available_tools or 'none'}")
     print(f" Tkinter (GUI)     : {tk_status}")
     if admin and admin.has_any_constraint():
-        print(f" Admin policy      : active ({admin.policy_version})")
+        _policy_state = "active" if admin.active_constraint_labels() else "planned-only"
+        print(f" Admin policy      : {_policy_state} ({admin.policy_version})")
     else:
         print(" Admin policy      : none")
 
@@ -1165,6 +1166,7 @@ def main() -> None:
         help="With --install: no network — install from a pre-populated root only.",
     )
     args = parser.parse_args()
+    args.explicit_cli_argv = tuple(sys.argv[1:])
 
     # ── Finisher and uninstall dispatch BEFORE logging setup and
     # build_session: the path that removes the data home must create nothing
@@ -1184,14 +1186,25 @@ def main() -> None:
     if args.install:
         _handle_install(args)
 
-    # 2. Configure Logging — with the parsed flag.
+    # 2. Configure Logging — with the parsed flag, respecting active policy.
+    from auto_apply.adapters.secondary.persistence.policy_manager import (  # noqa: PLC0415
+        PolicyManager,
+    )
+
+    _boot_policy = PolicyManager.load_admin_policy()
+    _debug_forbidden = (
+        _boot_policy is not None
+        and _boot_policy.enforcement_tier != "recommended"
+        and _boot_policy.allow_debug_unredacted_console is False
+    )
+    _effective_debug = bool(args.debug and not _debug_forbidden)
     setup_logging(
-        console_level=logging.DEBUG if args.debug else logging.INFO,
-        debug_mode=args.debug,
+        console_level=logging.DEBUG if _effective_debug else logging.INFO,
+        debug_mode=_effective_debug,
     )
     logger = logging.getLogger("Main")
 
-    if args.debug:
+    if _effective_debug:
         logger.debug("Logging - DEBUG ENABLED")
 
     # ── Deterministic mode — set env var before any component reads config ──
@@ -1218,6 +1231,15 @@ def main() -> None:
             "Infrastructure initialization failed: %s", exc, exc_info=True
         )
         sys.exit(1)
+
+    # 3b. Validate explicit CLI flags against active policy locks before any surface runs
+    from auto_apply.adapters.primary.cli.plan_screen import (  # noqa: PLC0415
+        validate_cli_flags_or_report,
+    )
+
+    _cli_conflict_code = validate_cli_flags_or_report(args, app_services)
+    if _cli_conflict_code is not None:
+        sys.exit(_cli_conflict_code)
 
     # 4. Research export mode (exits after export — no session started)
     if args.export_research:

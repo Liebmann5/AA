@@ -96,7 +96,11 @@ class PolicyEnforcement:
         self._enforce_browser_preference()
         self._enforce_blocked_tools()
         self._enforce_session_limit()
+        self._enforce_daily_limit()
         self._enforce_headless()
+        self._enforce_humanization()
+        self._enforce_robots_compliance()
+        self._enforce_min_action_delay()
         self._enforce_research_prohibition()
 
         self._log_summary()
@@ -229,6 +233,87 @@ class PolicyEnforcement:
         if self._registry.get_effective_config("enable_research_collection", False):
             self._registry.apply_config_override("enable_research_collection", False)
             msg = "research disabled by admin policy: not offered (overrides any consent)"
+            self._violations.append(msg)
+            logger.warning("PolicyEnforcement: %s", msg)
+
+    def _enforce_daily_limit(self) -> None:
+        """Clamps daily_application_limit to the policy cap if exceeded."""
+        daily_cap = self._policy.daily_application_limit
+        if daily_cap is None:
+            return
+        current = self._registry.get_effective_config("daily_application_limit", daily_cap)
+        if int(current) > int(daily_cap):
+            self._registry.apply_config_override("daily_application_limit", int(daily_cap))
+            msg = f"daily_application_limit clamped: {current} -> {daily_cap} (policy cap)"
+            self._violations.append(msg)
+            logger.warning("PolicyEnforcement: %s", msg)
+
+    def _enforce_humanization(self) -> None:
+        """Forces human timing and prevents instant motion when force_humanization is active."""
+        if not self._policy.force_humanization:
+            return
+        if not self._registry.get_effective_config("enable_human_timing", True):
+            self._registry.apply_config_override("enable_human_timing", True)
+            msg = "enable_human_timing forced True by policy"
+            self._violations.append(msg)
+            logger.warning("PolicyEnforcement: %s", msg)
+        if not self._registry.get_effective_config("enable_behavior_humanization", True):
+            self._registry.apply_config_override("enable_behavior_humanization", True)
+            msg = "enable_behavior_humanization forced True by policy"
+            self._violations.append(msg)
+            logger.warning("PolicyEnforcement: %s", msg)
+        motion = dict(self._registry.get_effective_config("motion", {}) or {})
+        if motion.get("profile") == "instant":
+            motion["profile"] = "human"
+            self._registry.apply_config_override("motion", motion)
+            msg = "motion.profile clamped from instant to human by force_humanization"
+            self._violations.append(msg)
+            logger.warning("PolicyEnforcement: %s", msg)
+
+    def _enforce_robots_compliance(self) -> None:
+        """Forces robots.txt compliance and compliant/respectful mode when locked."""
+        if self._policy.force_respect_robots_txt:
+            if not self._registry.get_effective_config("respect_robots_txt", True):
+                self._registry.apply_config_override("respect_robots_txt", True)
+                msg = "respect_robots_txt forced True by policy"
+                self._violations.append(msg)
+                logger.warning("PolicyEnforcement: %s", msg)
+            egress = dict(self._registry.get_effective_config("egress", {}) or {})
+            if egress.get("robots_mode", "compliant") not in {"compliant", "respectful"}:
+                egress["robots_mode"] = "compliant"
+                self._registry.apply_config_override("egress", egress)
+                msg = "egress.robots_mode clamped to compliant by force_respect_robots_txt"
+                self._violations.append(msg)
+                logger.warning("PolicyEnforcement: %s", msg)
+        if self._policy.robots_mode is not None:
+            egress = dict(self._registry.get_effective_config("egress", {}) or {})
+            if egress.get("robots_mode") != self._policy.robots_mode:
+                egress["robots_mode"] = self._policy.robots_mode
+                self._registry.apply_config_override("egress", egress)
+                msg = f"egress.robots_mode locked to {self._policy.robots_mode} by policy"
+                self._violations.append(msg)
+                logger.warning("PolicyEnforcement: %s", msg)
+
+    def _enforce_min_action_delay(self) -> None:
+        """Enforces min_action_delay_seconds across page action and timing delays."""
+        min_s = self._policy.min_action_delay_seconds
+        if min_s is None:
+            return
+        floor_ms = int(round(min_s * 1000))
+        cur_min = int(self._registry.get_effective_config("min_action_delay_ms", floor_ms))
+        if cur_min < floor_ms:
+            self._registry.apply_config_override("min_action_delay_ms", floor_ms)
+            msg = f"min_action_delay_ms raised to {floor_ms} ms by policy floor"
+            self._violations.append(msg)
+            logger.warning("PolicyEnforcement: %s", msg)
+        cur_max = int(self._registry.get_effective_config("max_action_delay_ms", floor_ms))
+        if cur_max < floor_ms:
+            self._registry.apply_config_override("max_action_delay_ms", floor_ms)
+        apps = dict(self._registry.get_effective_config("applications", {}) or {})
+        if int(apps.get("inter_action_delay_ms", floor_ms)) < floor_ms:
+            apps["inter_action_delay_ms"] = floor_ms
+            self._registry.apply_config_override("applications", apps)
+            msg = f"applications.inter_action_delay_ms raised to {floor_ms} ms by policy floor"
             self._violations.append(msg)
             logger.warning("PolicyEnforcement: %s", msg)
 

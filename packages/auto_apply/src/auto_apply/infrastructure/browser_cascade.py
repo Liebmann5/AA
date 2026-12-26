@@ -98,10 +98,12 @@ class BrowserCascade:
         registry: CapabilitiesRegistry,
         driver_registry: DriverRegistry,
         adapter_map: dict[str, Callable[[Any], BrowserInterface]],
+        policy_guard: Any | None = None,
     ) -> None:
         self._registry = registry
         self._driver_registry = driver_registry
         self._adapter_map = adapter_map
+        self._policy_guard = policy_guard
         self._attempt_log: list[tuple] = []
 
     # =========================================================================
@@ -218,7 +220,7 @@ class BrowserCascade:
             config = self._build_config(browser)
             raw_driver = provider.create(config)
             adapter = adapter_factory(raw_driver)
-            resilient = ResilientDriver(adapter)
+            resilient = ResilientDriver(adapter, policy_guard=self._policy_guard)
             self._attempt_log.append((browser, True, None))
             return resilient
 
@@ -282,6 +284,21 @@ class BrowserCascade:
             )
         proxy = proxy_server if use_proxies else None
 
+        raw_cmd_timeout = self._registry.get_effective_config(
+            "browser_timeout_seconds", 120
+        )
+        cmd_timeout = (
+            int(raw_cmd_timeout)
+            if isinstance(raw_cmd_timeout, (int, float))
+            and not isinstance(raw_cmd_timeout, bool)
+            else 120
+        )
+
+        raw_policy_section = self._registry.get_effective_config("policy", {})
+        policy_section = raw_policy_section if isinstance(raw_policy_section, dict) else {}
+        allow_custom_bins = bool(policy_section.get("allow_custom_browser_binaries", True))
+        allow_env_overrides = bool(policy_section.get("allow_environment_overrides", True))
+
         return {
             "browser_type": browser_type,
             "headless": resources.headless,
@@ -291,6 +308,9 @@ class BrowserCascade:
             "height": 1080,
             "rotate_user_agent": bool(getattr(app_config, "rotate_user_agent", False)),
             "user_agent": getattr(app_config, "user_agent", None),
+            "command_timeout_seconds": cmd_timeout,
+            "allow_custom_browser_binaries": allow_custom_bins,
+            "allow_environment_overrides": allow_env_overrides,
         }
 
     def _log_failure_summary(self) -> None:

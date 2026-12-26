@@ -123,6 +123,10 @@ class JobPostingResolver:
             )
 
         except Exception as exc:
+            from auto_apply.domain.options.models import PolicyViolationError  # noqa: PLC0415
+
+            if isinstance(exc, PolicyViolationError):
+                raise
             logger.warning(
                 "JobPostingResolver: navigation failed for %.60s — %s", url, exc
             )

@@ -1,8 +1,8 @@
 ---
 title: Command-Line Reference
 status: reviewed
-last_verified: 2026-10-28
-verified_against: "src/auto_apply/main.py argument parser"
+last_verified: 2026-12-25
+verified_against: "src/auto_apply/main.py, adapters/primary/cli/plan_screen.py, domain/options/models.py"
 audience: everyone
 ---
 
@@ -48,7 +48,7 @@ auto-apply                # console script, available after install
 | `--search-clear-recent` | — | Forget every remembered search, then exit |
 | `--encrypt-profile` | — | Encrypt the current plaintext profile into a `.vault` file behind a master password |
 | `--platforms` | `NAMES` | Hiring platforms for automated site-restricted search this session, comma-separated (e.g. `--platforms jobvite`). `none` disables platform targeting. Only measured or vendor-verified platforms are ever planned |
-| `--print-plan` | — | Print what a session would search (engines, platforms, queries, budget) and exit. Offline; starts no session and no browser. Composes with `--seed` and `--platforms` |
+| `--print-plan` | — | Print what a session would search (engines, platforms, queries, budget) and exit. Offline; starts no session and no browser. Composes with `--profile`, `--seed` and `--platforms` |
 
 ## Building a search
 
@@ -69,13 +69,16 @@ them).
 
 ```bash
 python -m auto_apply --print-plan
+python -m auto_apply --print-plan --profile default_profile
 python -m auto_apply --print-plan --platforms jobvite
 python -m auto_apply --print-plan --seed 42
 ```
 
 Prints what a session would search — the engines, the platforms, the composed
 queries and the session budget — then exits. Offline: no session, no browser,
-no network. With no platforms chosen it shows the generic searches the session
+no network. When `--profile` is supplied, `--print-plan` loads that exact
+profile (exiting `1` if the named profile does not exist rather than falling
+back to another profile). With no platforms chosen it shows the generic searches the session
 will actually run. A profile must exist; without one the command says so and
 exits non-zero. `--platforms` also applies to a real CLI session
 (`python -m auto_apply --cli --platforms jobvite`); `none` disables platform
@@ -156,12 +159,18 @@ you forget the password — that is a property of the encryption, not an oversig
 
 ## Exit behaviour
 
-AA is a long-running interactive agent rather than a batch tool, and **does not
-yet publish a stable exit-code contract**. `--check-config`,
-`--export-research`, `--research-summary`, `--research`, `--replay`, `--label`,
-`--encrypt-profile`, `--print-plan` and the `--search*` builder flags exit after their work
-(a builder refusal prints a plain-language note and exits non-zero); the
-others run until you stop the session.
+`--check-config`, `--export-research`, `--research-summary`, `--research`,
+`--replay`, `--label`, `--encrypt-profile`, `--print-plan` and the `--search*`
+builder flags exit after completing their work; interactive sessions run until
+you stop them.
 
-`[PLANNED]` — a documented exit-code table. Do not script against exit codes
-until it exists.
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Command completed cleanly |
+| `1` | General runtime, validation, or missing-profile failure |
+| `2` | Invalid command-line syntax (`argparse`) or missing `--replay` input directory |
+| `78` | **Policy conflict (`POLICY_CONFLICT_EXIT_CODE` / `EX_CONFIG`):** an explicit command-line flag conflicted with an active policy lock (`Refusing run: CLI flag <flag> conflicts with active policy lock <key>=<val>`) |
+
+`[PARTIAL]` — exit code `78` for explicit CLI policy conflicts and `--replay`'s
+exit codes `0`/`2` are pinned; a full per-command exit-code table for remaining
+subcommands is `[PLANNED]`.

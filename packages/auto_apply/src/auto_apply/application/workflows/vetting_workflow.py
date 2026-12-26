@@ -157,13 +157,14 @@ class VettingWorkflow:
         perception_port=None,
         research_collector=None,
         config: dict | None = None,
-        borderline_band: tuple[float, float] = (0.45, 0.65),
+        borderline_band: tuple[float, float] | None = None,
         weights: dict[str, float] | None = None,
         research_observer: ResearchObserverPort | None = None,
         page_copier: PageCopierPort | None = None,
         host_pacer=None,
         ats_registry=None,
         posting_reader: StructuredPostingPort | None = None,
+        policy_guard: Any | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -206,13 +207,39 @@ class VettingWorkflow:
         self._perception_port = perception_port
         self._research_collector = research_collector  # kept for backward compat, unused
         self._config = config or {}
-        self._borderline_band = borderline_band
-        self._weights = weights or self.DEFAULT_WEIGHTS
+        vet_cfg = (
+            self._config.get("vetting")
+            if isinstance(self._config, dict)
+            else None
+        )
+        if borderline_band is not None:
+            self._borderline_band = borderline_band
+        elif (
+            isinstance(vet_cfg, dict)
+            and isinstance(vet_cfg.get("borderline_band"), (list, tuple))
+            and len(vet_cfg["borderline_band"]) == 2
+        ):
+            self._borderline_band = (
+                float(vet_cfg["borderline_band"][0]),
+                float(vet_cfg["borderline_band"][1]),
+            )
+        else:
+            self._borderline_band = (0.45, 0.65)
+
+        if weights is not None:
+            self._weights = weights
+        elif isinstance(vet_cfg, dict) and isinstance(vet_cfg.get("filter_weights"), dict) and vet_cfg["filter_weights"]:
+            self._weights = {
+                str(k): float(v) for k, v in vet_cfg["filter_weights"].items()
+            }
+        else:
+            self._weights = dict(self.DEFAULT_WEIGHTS)
         self._research_observer = research_observer or NullResearchObserver()
         self._page_copier: PageCopierPort = page_copier or NullPageCopier()
         self._host_pacer = host_pacer
         self._ats_registry = ats_registry
         self._posting_reader = posting_reader
+        self._policy_guard = policy_guard
         # The landed page's HTML, cached between the reads that need it.
         self._html_cache: str | None = None
         self._sleep = sleep
@@ -244,6 +271,18 @@ class VettingWorkflow:
             False, so a caller can never mistake the fallback for a real
             description.
         """
+        from auto_apply.domain.options.models import PolicyViolationError  # noqa: PLC0415
+
+        if self._policy_guard is not None:
+            try:
+                self._policy_guard.check_navigation_url(job.url)
+            except PolicyViolationError as exc:
+                return FetchedDescription(
+                    text="",
+                    from_page=False,
+                    arrival_problem=f"policy_domain_blocked: {exc}",
+                )
+
         if self._perception_port is None:
             return FetchedDescription(text=job.title or "", from_page=False)
 
@@ -269,15 +308,19 @@ class VettingWorkflow:
                 return FetchedDescription(
                     text=job.title or "", from_page=False, arrival_problem=problem
                 )
-            # Canonical text path (PerceptionPort.get_page_text). Every
-            # perception adapter reads it from the live browser; there is no
-            # browser-free adapter (a replay re-extracts text from a kept
-            # page copy instead: domain/services/text_extraction.py).
             text = self._perception_port.get_page_text() or ""
-            # The arrival check may have read the HTML before the page
-            # settled; what the posting states and where it applies are read
-            # from the page the text was read from.
             self._html_cache = None
+        except PolicyViolationError as exc:
+            logger.info(
+                "VettingWorkflow: skipping posting blocked by domain policy | job=%s reason=%s",
+                job.url,
+                exc,
+            )
+            return FetchedDescription(
+                text="",
+                from_page=False,
+                arrival_problem=f"policy_domain_blocked: {exc}",
+            )
         except Exception as exc:
             logger.warning(
                 "VettingWorkflow: failed to fetch description | job=%s error=%s",
@@ -396,6 +439,18 @@ class VettingWorkflow:
                 landed = self._current_url()
         if landed and hasattr(job, "metadata"):
             job.metadata["landed_url"] = landed
+        if landed and self._policy_guard is not None:
+            from auto_apply.domain.options.models import PolicyViolationError  # noqa: PLC0415
+
+            try:
+                self._policy_guard.check_navigation_url(landed)
+            except PolicyViolationError:
+                if self._perception_port is not None:
+                    try:
+                        self._perception_port.navigate("about:blank")
+                    except Exception:
+                        pass
+                raise
         if not target:
             return ""
         verdict = judge_arrival(

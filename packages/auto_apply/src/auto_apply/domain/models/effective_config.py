@@ -68,8 +68,34 @@ class Gpt4AllSettings(_Frozen):
     device: str
 
 
+class EgressSettings(_Frozen):
+    robots_mode: str = "compliant"
+
+
+class PolicySettings(_Frozen):
+    allowed_domains: list[str] = []
+    blocked_domains: list[str] = []
+    allow_environment_overrides: bool = True
+    allow_custom_browser_binaries: bool = True
+    allow_debug_unredacted_console: bool = False
+    allow_plaintext_export: bool = True
+
+
+class ProviderEntrySettings(_Frozen):
+    enabled: bool = False
+    spending_cap_usd: float = 0.0
+    rate_ceiling_rpm: int = 20
+
+
+class ProvidersSettings(_Frozen):
+    max_spending_cap_usd: float = 0.0
+    ats_public_boards: ProviderEntrySettings = ProviderEntrySettings(rate_ceiling_rpm=30)
+    external_llm: ProviderEntrySettings = ProviderEntrySettings(rate_ceiling_rpm=20)
+    external_captcha_service: ProviderEntrySettings = ProviderEntrySettings(rate_ceiling_rpm=10)
+
+
 class EffectiveConfig(_Frozen):
-    # ── 26 flat top-level knobs ──────────────────────────────────────────────
+    # ── Flat top-level knobs ─────────────────────────────────────────────────
     headless_mode: bool
     browser_timeout_seconds: int
     page_load_timeout_seconds: int
@@ -100,11 +126,14 @@ class EffectiveConfig(_Frozen):
     log_retention_days: int
     page_copy_keep_days: int
     page_copy_max_mb: int
-    # ── 4 typed nested sections ──────────────────────────────────────────────
+    # ── Typed nested sections ────────────────────────────────────────────────
     vetting: VettingSettings
     discovery: DiscoverySettings
     applications: ApplicationTimingSettings
     gpt4all: Gpt4AllSettings
+    egress: EgressSettings = EgressSettings()
+    policy: PolicySettings = PolicySettings()
+    providers: ProvidersSettings = ProvidersSettings()
 
     @classmethod
     def from_mapping(cls, merged: dict) -> "EffectiveConfig":

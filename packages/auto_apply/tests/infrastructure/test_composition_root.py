@@ -44,6 +44,8 @@ def _build_registry(is_low_resource: bool, profile: UserProfile) -> Capabilities
     registry.get_runtime_profile.return_value = MagicMock(headless=False, use_stealth_driver=False)
     registry.is_low_resource_environment.return_value = is_low_resource
     registry.is_research_enabled.return_value = False
+    registry.get_admin_policy.return_value = None
+    registry.get_all_option_provenance.return_value = {}
     registry.get_all_effective_config.return_value = dict(_RUNTIME_DEFAULTS)
     registry.get_session_plan.return_value = MagicMock()
     registry.get_allowed_browsers.return_value = []

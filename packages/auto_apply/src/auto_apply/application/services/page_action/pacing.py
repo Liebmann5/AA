@@ -21,25 +21,24 @@ class Pacing:
         self._state = state
 
     def micro_delay(self, peak_ms: float = 80.0, randomness: float = 0.35) -> float:
-        """A parabolic intra-task delay in seconds."""
+        """A parabolic intra-task delay in seconds, bounded by max_action_delay_s."""
         state = self._state
+        cap_s = max(state.min_action_delay_s, state.max_action_delay_s)
         if not state.human_timing:
-            return max(0.02, (peak_ms / 1000.0) * 0.4)
+            return min(cap_s, max(0.02, (peak_ms / 1000.0) * 0.4))
         x = state.rng.uniform(-1.0, 1.0)
         base = (-x * x + 1.0) * (peak_ms / 1000.0)
         factor = state.rng.uniform(1.0 - randomness, 1.0 + randomness)
-        return max(0.01, abs(base * factor))
+        return min(cap_s, max(0.01, abs(base * factor)))
 
     def settle_pause(self) -> None:
-        """Short post-action pause within a task, floored by min_action_delay_ms.
-
-        The floor (low-resource-clamped by the registry) is the minimum time
-        between actions, so it raises the settle range's lower bound; the upper
-        bound is widened to match if the floor exceeds it, keeping lo <= hi.
+        """Short post-action pause within a task, floored by min_action_delay_ms
+        and bounded by max_action_delay_ms (never shortens macro pauses).
         """
         state = self._state
-        lo = max(state.settle_min_s, state.min_action_delay_s)
-        hi = max(state.settle_max_s, lo)
+        cap_s = max(state.min_action_delay_s, state.max_action_delay_s)
+        lo = min(max(state.settle_min_s, state.min_action_delay_s), cap_s)
+        hi = min(max(state.settle_max_s, lo), cap_s)
         if not state.human_timing:
             time.sleep(lo)
             return

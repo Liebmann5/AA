@@ -31,6 +31,7 @@ import logging
 import random
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from typing import Any
 
 from auto_apply.application.services.auditing.discovery_math_auditor import DiscoveryMathAuditor
 from auto_apply.application.services.auditing.discovery_verification import (
@@ -91,6 +92,7 @@ class DiscoveryWorkflow:
         provider_order_rng: random.Random | None = None,
         search_planner=None,
         engine_hosts: tuple[str, ...] | None = None,
+        policy_guard: Any | None = None,
     ) -> None:
         """Initialize with all dependencies injected.
 
@@ -142,6 +144,7 @@ class DiscoveryWorkflow:
         self._search_planner = search_planner
         self._site_search_warned = False
         self._engine_hosts = engine_hosts
+        self._policy_guard = policy_guard
         # The session query budget and the engine rotation are owned HERE —
         # this workflow is the one component that spans DISCOVER tasks, and
         # the planner is deliberately stateless.
@@ -614,6 +617,8 @@ class DiscoveryWorkflow:
             if self._ats_registry is None:
                 continue
             try:
+                if self._policy_guard is not None:
+                    self._policy_guard.check_navigation_url(job.url)
                 descriptor = self._ats_registry.match(job.url)
                 if descriptor is None:
                     continue
@@ -978,10 +983,29 @@ class DiscoveryWorkflow:
             pass
 
     def discover_company_page(self, careers_url: str, company_name: str = "Unknown") -> int:
+        from auto_apply.domain.options.models import PolicyViolationError  # noqa: PLC0415
+
+        if self._policy_guard is not None:
+            try:
+                self._policy_guard.check_navigation_url(careers_url)
+            except PolicyViolationError as exc:
+                logger.info(
+                    "DiscoveryWorkflow: skipping company page blocked by domain policy | url=%s reason=%s",
+                    careers_url,
+                    exc,
+                )
+                return 0
         if self._company_page_scraper is None:
             return 0
         try:
             jobs: list[Job] = self._company_page_scraper(careers_url) or []
+        except PolicyViolationError as exc:
+            logger.info(
+                "DiscoveryWorkflow: skipping redirected company page blocked by domain policy | url=%s reason=%s",
+                careers_url,
+                exc,
+            )
+            return 0
         except Exception as exc:
             logger.warning(
                 "DiscoveryWorkflow: company page scrape failed | url=%s error=%s",
@@ -1061,6 +1085,29 @@ class DiscoveryWorkflow:
         stats.terminal_dropped = off_shape["terminal"]
         stats.routed_to_mining = off_shape["mined"]
         stats.kept_on_shown_destination = off_shape["shown"]
+
+        if self._policy_guard is not None and all_jobs:
+            from auto_apply.domain.options.models import PolicyViolationError  # noqa: PLC0415
+
+            permitted_jobs: list[Job] = []
+            for job in all_jobs:
+                is_opaque = bool(
+                    isinstance(getattr(job, "metadata", None), dict)
+                    and str(job.metadata.get("shown_destination") or "").strip()
+                )
+                if is_opaque:
+                    permitted_jobs.append(job)
+                    continue
+                try:
+                    self._policy_guard.check_navigation_url(job.url)
+                    permitted_jobs.append(job)
+                except PolicyViolationError as exc:
+                    logger.info(
+                        "DiscoveryWorkflow: skipping discovered posting blocked by domain policy | url=%s reason=%s",
+                        job.url,
+                        exc,
+                    )
+            all_jobs = permitted_jobs
 
         # ── Persist before the mode branch (C1) ─────────────────────────────
         # A job is persisted the moment it is known, so results survive

@@ -83,12 +83,13 @@ class WorkQueuePort(ABC):
         task_id: str,
         error_message: str,
         backoff_base_seconds: float = 30.0,
+        *,
+        max_retries: int | None = None,
     ) -> bool:
         """Marks a failed task for retry with exponential backoff.
 
         Returns True if rescheduled, False if the retry budget is exhausted.
-        Signature mirrors DatabaseManager exactly (parameter names are
-        part of the Protocol contract for mypy).
+        ``max_retries`` counts retries (reschedules), not total attempts.
         """
 
     @abstractmethod

@@ -1,50 +1,48 @@
 ---
 title: "Admin Policy"
-status: needs-review
-last_verified: 2026-09-27
-verified_against: "bulk provenance stamp 2026-09-27; content not individually re-verified against code"
+status: reviewed
+last_verified: 2026-12-25
+verified_against: "domain/options/catalog.py, domain/models/policy.py, infrastructure/policy_resolver.py, application/services/policy_guard.py"
 audience: users
 ---
 
 # Admin Policy
 
-An **Admin Policy** lets a system administrator lock down AutoApply's
-behaviour across all users on a shared computer — a library, a school lab, a
-corporate fleet. Once deployed, users cannot override the locked settings.
-
-AA's policy system is designed to be **zero‑configuration for the end user**.
-The administrator drops a single JSON file onto the machine, sets its
-permissions to read‑only, and AA enforces it automatically on every launch.
+An **Admin Policy** lets a device owner or administrator configure constraints
+on AutoApply's behaviour through `aa_policy.json` in the application folder.
 
 ---
 
 ## How it works
 
-The policy file is called `aa_policy.json`. AA looks for it in its
-**application directory** — the folder containing `AutoApply.exe` (portable
-build) or the installed package root. If the file exists, AA reads it at
-startup and applies every constraint it finds.
-
-The policy is the **top tier** of AA's three‑tier configuration hierarchy:
+The policy file is called `aa_policy.json`. AutoApply looks for it in its
+**application directory**. If the file exists, AutoApply reads it at startup
+and resolves it through `PolicyResolver` alongside `OPTION_CATALOG` defaults,
+stored profile settings, environment-variable requests, explicit command-line
+requests, and low-resource hardware safety caps:
 
 ```
-AdminPolicy   (top — overrides everything below)
-    ↓
-UserSettings  (the user's profile)
-    ↓
-RuntimeDefaults (built‑in fallbacks)
+Low-Resource Hardware Safety Caps
+    ↑
+Active Policy Locks (aa_policy.json)
+    ↑
+Explicit CLI Option Requests  (refused with exit code 78 on lock conflict)
+    ↑
+Environment Option Requests   (gated by allow_environment_overrides)
+    ↑
+Stored Profile Settings       (clamped in memory; profile file on disk untouched)
+    ↑
+OptionCatalog / Runtime Defaults (safest choice labelled "(default)")
 ```
-
-If a field is set in the admin policy, the user's preference is ignored for
-that field. If a field is absent (or `null`), the user's setting (or the
-default) wins. This lets administrators lock only what they need and leave
-everything else flexible.
 
 !!! important
-    The policy file is **not cryptographically signed**. It relies on OS
-    file permissions for protection — the same model used by Chrome and
-    Firefox enterprise policies. On a properly configured machine, standard
-    users cannot modify the file because it is read‑only.
+    `aa_policy.json` in the application folder is **not** protected by an
+    operating-system kernel policy store. On user-writable installations (such
+    as `~/.auto_apply`, a source checkout, or a USB drive), the user can edit
+    or remove files inside the application folder. AutoApply therefore records
+    this file's provenance source honestly as
+    `"app_folder_policy_file_unprotected"` and never claims OS-enforced tamper
+    resistance for it.
 
 ---
 
@@ -73,10 +71,31 @@ locations if you are unsure.
 
 ---
 
-## 2. Policy fields
+## 2. Policy fields and safest defaults
 
-All fields are optional. Only include the fields you want to lock — everything
-else will use the user's preference.
+All fields are optional (`null (default)` means no policy lock is active, so
+the safest catalog default or user preference applies):
+
+| Policy field | Affected option(s) & catalog default | Enforcement semantics |
+| --- | --- | --- |
+| `allowed_browsers` | `preferred_browser_order`: `['chrome', 'firefox', 'edge', 'safari'] (default)` | Filters candidate browsers to the allowlist |
+| `blocked_tools` | `framework_order`: `['playwright', 'selenium', 'camoufox'] (default)` (plus optional tools such as `gpt4all`, `undetected_chromedriver`) | Purges blocked tools and skips adapter construction (`None`) |
+| `max_applications_per_session` | `max_applications_per_session`: `25 (default)` | Ceiling on applications per session (`0` blocks all applications) |
+| `daily_application_limit` | `daily_application_limit`: `50 (default)` | Ceiling on applications per local calendar day (`0` blocks all applications) |
+| `force_headless` | `headless_mode`: `False (default)` | Exact lock to `True` when set |
+| `force_humanization` | `enable_human_timing`: `True (default)`, `enable_behavior_humanization`: `True (default)` | Forces human timing on and clamps `motion.profile: "instant"` to `"human" (default)` |
+| `motion_profile` | `motion.profile`: `human (default)` | Exact lock (`"human"`, `"careful"`, or `"instant"`); clears custom `motion_overrides` |
+| `force_respect_robots_txt` | `respect_robots_txt`: `True (default)` (`[PLANNED]` unified four-mode `robots.txt` gate) | `[PLANNED]` Recorded under `planned=[...]` until the unified `robots.txt` gate ships |
+| `robots_mode` | `egress.robots_mode`: `compliant (default)` (`[PLANNED]` unified four-mode `robots.txt` gate) | `[PLANNED]` Exact lock on robots compliance mode once the unified gate ships |
+| `min_action_delay_seconds` | `min_action_delay_ms`: `500 (default)` (`800` on low-resource hosts), `applications.inter_action_delay_ms`: `400 (default)` | Enforces millisecond delay floor across page actions and interaction timing |
+| `search_platforms` | `discovery.ats_platforms`: `[] (default)` | Locks site-restricted hiring platforms |
+| `allowed_domains` / `blocked_domains` | `policy.allowed_domains`: `[] (default)`, `policy.blocked_domains`: `[] (default)` | Checked synchronously by `RuntimePolicyGuard.check_navigation_url` before every page request and on the landed host after redirects or newly opened tabs (`blocked_domains` evaluated first; refused navigations log plainly and record as skips) |
+| `disable_research_collection` | `enable_research_collection`: `True (default)` (consent prompt offered; collection itself is off until consent) | Permanently disables research offer and constructs `NullResearchObserver` |
+| `allow_environment_overrides` | `policy.allow_environment_overrides`: `True (default)` | When `false`, ignores `AA_*` overrides across resolution, browser launch, and synced-folder checks (preserving `AA_SCREEN_READER` accessibility hints unless locked) |
+| `allow_custom_browser_binaries` | `policy.allow_custom_browser_binaries`: `True (default)` | When `false`, blocks custom browser/driver binaries and ignores `AA_BROWSER_BINARY_PATH`, `AA_FIREFOX_BINARY_PATH`, and `AA_CHROMEDRIVER_PATH` across detection and launch |
+| `allow_debug_unredacted_console` | `policy.allow_debug_unredacted_console`: `False (default)` | Keeps personal-data scrubbing active on terminal output and refuses `--debug` when `false` |
+| `allow_plaintext_export` | `policy.allow_plaintext_export`: `True (default)` | When `false`, GUI (`File -> Export Profile…`), CLI, and `ProfileRepository` refuse unencrypted profile exports before creating directories or writing files |
+| `max_external_spending_cap_usd` | `providers.max_spending_cap_usd`: `0.0 (default)` (`[PLANNED]` external provider transport layer; `providers.<id>.enabled`: `False (default)`, `spending_cap_usd`: `0.0 (default)`) | `[PLANNED]` Ceiling on optional outside API spend in USD once outside provider transport ships |
 
 ```json
 {
@@ -84,12 +103,14 @@ else will use the user's preference.
   
   "allowed_browsers": ["firefox", "chrome"],
   "blocked_tools": ["undetected_chromedriver"],
-  "max_applications_per_session": 50,
+  "max_applications_per_session": 25,
+  "daily_application_limit": 50,
   "force_headless": true,
   "force_humanization": true,
-  "force_respect_robots_txt": true,
   "min_action_delay_seconds": 2.0,
   "motion_profile": "careful",
+  "blocked_domains": ["example.com"],
+  "allow_plaintext_export": false,
   "disable_research_collection": true,
   "config_overrides": {
     "log_retention_days": 7
@@ -181,13 +202,53 @@ field wins.
 
 ### `force_respect_robots_txt`
 
-If `true`, AA always obeys `robots.txt` rules, even if the user has disabled
-this in their profile. This protects your organisation from violating website
-terms of service and potential legal liability.
+**Status:** `[PLANNED]` (unified four-mode `robots.txt` gate; see also `robots_mode`).
+
+`force_respect_robots_txt` and `robots_mode` are accepted by the policy schema
+and resolved into option provenance, but runtime `robots.txt` fetching and
+navigation gating are `[PLANNED]` and not yet active. When set today, they are
+reported under `AdminPolicy`'s `planned=[...]` summary rather than `active=[...]`.
+
+### `allowed_domains` and `blocked_domains`
+
+Restricts which web hosts AutoApply's browser may open (`[] (default)` means no
+domain lock):
 
 ```json
-"force_respect_robots_txt": true
+"blocked_domains": ["lever.co"],
+"allowed_domains": ["greenhouse.io", "workable.com"]
 ```
+
+`RuntimePolicyGuard.check_navigation_url` checks every navigation **before** any
+page request is sent and checks the **landed host** again after HTTP/script
+redirects or newly opened browser tabs (`blocked_domains` is evaluated before
+`allowed_domains`, and subdomain suffix matching applies). Refused navigations
+are logged plainly (`Policy domain rule refused navigation | url=... host=... rule=...`)
+and recorded as skips rather than crashes.
+
+### `allow_plaintext_export`
+
+Controls whether profiles can be exported as unencrypted JSON (`true (default)`):
+
+```json
+"allow_plaintext_export": false
+```
+
+When set to `false`, GUI profile export (`File -> Export Profile…`), CLI
+profile export, and `ProfileRepository.export_profile` refuse before creating
+export directories or writing any file, telling the user why in plain words.
+
+### `max_external_spending_cap_usd`
+
+**Status:** `[PLANNED]` (external provider transport layer).
+
+```json
+"max_external_spending_cap_usd": 0.0
+```
+
+Caps spending across optional outside APIs (`0.0 (default)`). Because no
+outside paid provider adapter is active yet, setting this field is recorded
+under `planned=[...]` until external provider transport ships.
 
 ### `min_action_delay_seconds`
 
@@ -273,12 +334,18 @@ Run AA with the `--check-config` flag to confirm the policy is loaded:
 python -m auto_apply --check-config
 ```
 
-If a policy is active, you will see:
+`--check-config` reports whether active locks are enforced, only planned locks
+are configured, or no policy is present:
 
 ```
-✅ Admin policy loaded: aa_policy.json
-   Active constraints: force_headless, allowed_browsers=[firefox], max_apps=50
+ Admin policy      : active (1.0)
 ```
+
+(`Admin policy      : planned-only (1.0)` appears when `aa_policy.json` sets
+only `[PLANNED]` fields such as `force_respect_robots_txt`, `robots_mode`, or
+`max_external_spending_cap_usd`; `Admin policy      : none` appears when no
+constraints are set.) In logs and summaries, `AdminPolicy` lists enforced locks
+under `active=[...]` and planned fields separately under `planned=[...]`.
 
 If the file is present but malformed, AA logs a warning and ignores it
 (users run unrestricted — fail‑safe). Check the log file
@@ -303,8 +370,7 @@ If the file is present but malformed, AA logs a warning and ignores it
 - Combine with a custom PyInstaller build that bundles the policy file inside
   the executable directory.
 - Use `max_applications_per_session` to prevent network abuse.
-- Use `force_respect_robots_txt: true` to ensure compliance with website
-  terms of service.
+- Use `allow_plaintext_export: false` to prevent unencrypted personal-data exports.
 
 ### USB portable drives
 
@@ -316,16 +382,25 @@ If the file is present but malformed, AA logs a warning and ignores it
 
 ---
 
-## 6. How the policy interacts with user settings
+## 6. How the policy interacts with user settings and CLI flags
 
-- If a policy field is set to a value, that value **replaces** the user's
-  setting entirely. The user's preference is logged and ignored.
-- If a policy field is absent or `null`, the user's preference (or the
-  runtime default) is used.
-- The `config_overrides` field merges with the effective configuration
-  dict — it can override any key, but the named fields (like
-  `force_headless`) take precedence over `config_overrides` if both
-  specify the same thing.
+- **Stored profile settings (clamped in memory, disk untouched):** If a stored
+  profile setting conflicts with an active policy lock, AutoApply clamps the
+  value in memory for the session, leaves the profile JSON file on disk
+  untouched (preserving roaming USB profiles), records per-option provenance,
+  and logs:
+  `Policy lock clamped stored setting | key=<key> stored=<old> effective=<new>`
+- **Explicit command-line flags (refused with exit code `78`):** If an explicit
+  CLI flag (such as `--platforms` or `--debug`) conflicts with an active policy
+  lock, AutoApply refuses to start rather than silently discarding what you
+  typed on the command line, prints
+  `Refusing run: CLI flag <flag> conflicts with active policy lock <key>=<val>`,
+  and exits with code **`78`**.
+- **Unset policy fields:** If a policy field is absent or `null`, the user's
+  preference or catalog safest default (`"(default)"`) is used.
+- **`config_overrides`:** Merges into the effective configuration dictionary,
+  while named lock fields (such as `force_headless` or `search_platforms`)
+  always outrank `config_overrides`.
 
 The policy is applied once at session startup. Changing the file mid‑session
 has no effect — the user must restart AA.
@@ -342,8 +417,8 @@ Here is a complete policy for a public library machine:
   "max_applications_per_session": 25,
   "force_headless": true,
   "force_humanization": true,
-  "force_respect_robots_txt": true,
   "min_action_delay_seconds": 3.0,
+  "allow_plaintext_export": false,
   "disable_research_collection": true,
   "config_overrides": {
     "log_retention_days": 3,
@@ -358,7 +433,7 @@ This policy:
 - Caps applications at 25 per session.
 - Forces headless operation (no visible windows).
 - Enforces human‑like timing (minimum 3 seconds between actions).
-- Requires `robots.txt` compliance.
+- Refuses unencrypted plaintext profile exports.
 - Disables research data collection.
 - Keeps logs for only 3 days.
 - Disables company batching (one application at a time — less network load).

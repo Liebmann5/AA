@@ -101,7 +101,7 @@ class BrowserDetector:
     """
 
     @classmethod
-    def detect_installed_browsers(cls) -> list[str]:
+    def detect_installed_browsers(cls, *, allow_portable: bool = True) -> list[str]:
         """Returns a list of installed browser names in priority order.
 
         This is the method consumed by CapabilitiesRegistry.build().
@@ -110,11 +110,15 @@ class BrowserDetector:
             Ordered list of lowercase browser names, e.g. ["chrome", "firefox"].
             May be empty if no supported browsers are found.
         """
-        details = cls.detect_browser_details()
+        details = cls.detect_browser_details(allow_portable=allow_portable)
         return [b.name for b in details]
 
     @classmethod
-    def detect_browser_details(cls) -> list[DetectedBrowser]:
+    def detect_browser_details(
+        cls,
+        *,
+        allow_portable: bool = True,
+    ) -> list[DetectedBrowser]:
         """Returns detailed info about each detected browser.
 
         Detects browsers using OS-specific methods, deduplicates, and
@@ -125,7 +129,7 @@ class BrowserDetector:
         """
         os_name = platform.system().lower()
 
-        raw: list[DetectedBrowser] = cls._detect_portable()
+        raw: list[DetectedBrowser] = cls._detect_portable(allow_portable=allow_portable)
         try:
             if os_name == "windows":
                 raw += cls._detect_windows()
@@ -206,12 +210,14 @@ class BrowserDetector:
         return None
 
     @classmethod
-    def _detect_portable(cls) -> list[DetectedBrowser]:
+    def _detect_portable(cls, *, allow_portable: bool = True) -> list[DetectedBrowser]:
         """Browsers named by the portable-browser environment variables.
 
         A set variable that names no file, or a file AA cannot recognise,
         is reported in the log and skipped — never trusted blindly.
         """
+        if not allow_portable:
+            return []
         found: list[DetectedBrowser] = []
         for var in cls.PORTABLE_ENV_VARS:
             raw = (os.environ.get(var) or "").strip().strip('"')

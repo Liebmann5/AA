@@ -542,6 +542,7 @@ class SessionController:
         plan_previewer=None,
         submit_journal: "SubmitIntentJournal | None" = None,
         connectivity_probe: Callable[[str], bool] | None = None,
+        policy_guard: Any | None = None,
     ) -> None:
         """Stores pre-built dependencies and starts the event-fed projections.
 
@@ -574,6 +575,7 @@ class SessionController:
         #: The profile's submission journal (Phase 0); reconciled at startup.
         self._submit_journal = submit_journal
         self._connectivity_probe = connectivity_probe
+        self._policy_guard = policy_guard
         # Automation outcome accumulators (event-fed; read by summary()).
         self._blocked_engines: list[BlockedEngine] = []
         self._discovery_outcome_counts = {
@@ -2102,8 +2104,11 @@ class SessionController:
         profile and its encryption state are never touched.
 
         Raises:
+            PolicyViolationError: When active policy forbids plaintext exports.
             RuntimeError: When no profile repository is wired to this controller.
         """
+        if self._policy_guard is not None:
+            self._policy_guard.check_profile_export(encrypted=False)
         if self._profile_repo is None:
             raise RuntimeError(
                 "no profile repository is wired to this controller — profile "

@@ -71,12 +71,13 @@ class BehaviorParameters(BaseModel):
         # random_seed is a session-level value (env var or an admin-injected
         # ``session`` section), not a YAML knob, so it is read from the raw config.
         seed_from_env: int | None = None
-        raw_env = os.environ.get("AA_RANDOM_SEED")
-        if raw_env is not None:
-            try:
-                seed_from_env = int(raw_env)
-            except ValueError:
-                pass  # Ignore non-integer values; fall through to config
+        if settings.policy.allow_environment_overrides:
+            raw_env = os.environ.get("AA_RANDOM_SEED")
+            if raw_env is not None:
+                try:
+                    seed_from_env = int(raw_env)
+                except ValueError:
+                    pass  # Ignore non-integer values; fall through to config
 
         random_seed: int | None = (
             seed_from_env

@@ -102,6 +102,10 @@ class PageActionContext:
         self.min_action_delay_s: float = max(
             0.0, float(cfg.get("min_action_delay_ms", 500)) / 1000.0
         )
+        self.max_action_delay_s: float = max(
+            self.min_action_delay_s,
+            float(cfg.get("max_action_delay_ms", 2000)) / 1000.0,
+        )
         self.human_timing: bool = bool(cfg.get("enable_human_timing", True))
         self.occlusion_guard: bool = bool(cfg.get("occlusion_guard", True))
         self.navigation_retries: int = max(1, int(cfg.get("navigation_retries", 3)))

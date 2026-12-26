@@ -354,9 +354,44 @@ def test_check_config_prints_resolved_data_directory_and_log_file(
     from auto_apply import main as main_mod
     from auto_apply.domain.config import LOG_DIR, USER_DATA_DIR
     from auto_apply.domain.models.profile import UserProfile
+    from auto_apply.domain.ports.profile_repository_port import ProfileRepositoryPort
 
     profile = UserProfile.model_validate(_minimal_profile_dict())
-    fake_repo = SimpleNamespace(load_profile=lambda _name: profile)
+
+    class _CheckConfigProfileRepo:
+        storage_dir: Path = USER_DATA_DIR / "profiles"
+
+        def list_profiles(self) -> list[str]:
+            return [profile.profile_name]
+
+        def load_profile(self, _name_or_path: str) -> UserProfile | None:
+            return profile
+
+        def save_profile(self, *args: object, **kwargs: object) -> object:
+            _ = (args, kwargs)
+            return self.storage_dir / f"{profile.profile_name}.json"
+
+        def import_profile(self, source_path: Path) -> Path:
+            return self.storage_dir / source_path.name
+
+        def check_plaintext_export_allowed(self) -> None:
+            return None
+
+        def export_profile(
+            self,
+            name: str,
+            destination_dir: Path,
+            overwrite: bool = False,
+        ) -> Path:
+            _ = overwrite
+            return destination_dir / f"{name}.json"
+
+        def delete_profile(self, name: str) -> bool:
+            _ = name
+            return False
+
+    fake_repo = _CheckConfigProfileRepo()
+    assert isinstance(fake_repo, ProfileRepositoryPort)
     monkeypatch.setattr(
         "auto_apply.adapters.secondary.os.detectors.BrowserDetector.detect_installed_browsers",
         staticmethod(lambda: ["chrome"]),
@@ -968,6 +1003,7 @@ def test_l10_profile_export_defaults_outside_repo_and_warns_plaintext(
     and warns plainly before writing unencrypted plaintext personal identity data."""
     from auto_apply.adapters.primary.gui import app as app_mod
     from auto_apply.domain.models.profile import UserProfile
+    from auto_apply.domain.ports.profile_repository_port import ProfileRepositoryPort
 
     fake_data_dir = tmp_path / "dev_data"
     monkeypatch.setattr(app_mod, "USER_DATA_DIR", fake_data_dir, raising=False)
@@ -1001,10 +1037,44 @@ def test_l10_profile_export_defaults_outside_repo_and_warns_plaintext(
     monkeypatch.setattr(app_mod.messagebox, "showinfo", _fake_showinfo)
 
     profile = UserProfile.model_validate(_minimal_profile_dict())
-    fake_repo = SimpleNamespace(export_profile=_fake_export_profile)
+
+    class _ExportStandInRepo:
+        storage_dir: Path = fake_data_dir / "profiles"
+
+        def list_profiles(self) -> list[str]:
+            return [profile.profile_name]
+
+        def load_profile(self, name_or_path: str) -> UserProfile | None:
+            return profile if name_or_path == profile.profile_name else None
+
+        def save_profile(self, *args: object, **kwargs: object) -> object:
+            _ = (args, kwargs)
+            return self.storage_dir / f"{profile.profile_name}.json"
+
+        def import_profile(self, source_path: Path) -> Path:
+            return self.storage_dir / source_path.name
+
+        def check_plaintext_export_allowed(self) -> None:
+            return None
+
+        def export_profile(
+            self,
+            name: str,
+            destination_dir: Path,
+            overwrite: bool = False,
+        ) -> Path:
+            _ = overwrite
+            return _fake_export_profile(name, destination_dir)
+
+        def delete_profile(self, name: str) -> bool:
+            _ = name
+            return False
+
+    fake_repo = _ExportStandInRepo()
+    assert isinstance(fake_repo, ProfileRepositoryPort)
 
     app_instance = app_mod.AutoApplyApp.__new__(app_mod.AutoApplyApp)
-    app_instance._repo = fake_repo  # type: ignore[assignment]
+    app_instance._repo = fake_repo
     app_instance.controller = None
     app_instance.profile = profile
 

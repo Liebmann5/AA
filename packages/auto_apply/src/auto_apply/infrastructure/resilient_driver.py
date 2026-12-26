@@ -2,9 +2,11 @@ import functools
 import logging
 import threading
 import time
+from typing import Any
 
 from auto_apply.domain.config import LOG_DIR
 from auto_apply.domain.models.motion import MotionCapabilities, MotionPlan
+from auto_apply.domain.options.models import PolicyViolationError
 from auto_apply.domain.ports.browser_port import BrowserInterface, ElementInterface
 from auto_apply.domain.services.navigation_landing import Landing, check_landing
 
@@ -38,24 +40,16 @@ class ResilientDriver(BrowserInterface):
     _NAV_TIMEOUT_SECONDS: int = 30
     _NAV_MAX_RETRIES: int = 2
 
-    def __init__(self, driver: BrowserInterface):
-        # Serializes command dispatch to the wrapped (non-thread-safe) driver.
-        # Two threads touch this driver: the main agent loop (navigation, SERP
-        # scrolling, form filling) and the BrowserHealthMonitor probe. A single
-        # Selenium driver shares one urllib3 connection pool with maxsize=1, so
-        # two concurrent commands overflow it ("Connection pool is full,
-        # discarding connection: localhost") and are unsafe besides — WebDriver
-        # is not thread-safe. The lock makes command dispatch mutually
-        # exclusive. It is reentrant (RLock) so a public method that internally
-        # issues further commands on the same thread does not self-deadlock.
+    def __init__(self, driver: BrowserInterface, policy_guard: Any | None = None):
         self._command_lock = threading.RLock()
         self._driver = driver
+        self._policy_guard: Any | None = policy_guard
         self._main_window = getattr(driver, 'current_window_handle', None)
-        # The URL the last get() asked for (None after a blank page): what
-        # confirm_arrival() compares the current URL against. Every
-        # production browser is wrapped here (browser_cascade), so every
-        # page AA opens is covered without any caller wiring it.
         self._requested_url: str | None = None
+
+    def set_policy_guard(self, policy_guard: Any | None) -> None:
+        """Bind or update the session RuntimePolicyGuard on this resilient driver."""
+        self._policy_guard = policy_guard
 
     def __enter__(self):
         if hasattr(self._driver, '__enter__'):
@@ -93,6 +87,8 @@ class ResilientDriver(BrowserInterface):
 
     def get(self, url: str) -> None:
         with self._command_lock:
+            if self._policy_guard is not None:
+                self._policy_guard.check_navigation_url(url)
             try:
                 # Suppress noisy log for about:blank navigation (P1-16)
                 if url != "about:blank":
@@ -100,13 +96,26 @@ class ResilientDriver(BrowserInterface):
                 self._requested_url = None if url == "about:blank" else url
                 self._driver.get(url)
                 self._wait_for_ready_state()
+                raw_current = self._driver.current_url
+                if self._policy_guard is not None and isinstance(raw_current, str) and raw_current:
+                    try:
+                        self._policy_guard.check_navigation_url(raw_current)
+                    except PolicyViolationError:
+                        self._requested_url = None
+                        try:
+                            self._driver.get("about:blank")
+                        except Exception:
+                            pass
+                        raise
                 title = self._driver.title.lower()
-                current_url = self._driver.current_url.lower()
+                current_url = (raw_current if isinstance(raw_current, str) else "").lower()
                 if "404" in title or "not found" in title:
                     raise PageLoadError(f"Page not found: {url}")
                 if "login" in current_url and "login" not in url.lower():
                     if "sign in" in title or "log in" in title:
                         raise AuthWallError(f"Redirected to Auth Wall: {current_url}")
+            except PolicyViolationError:
+                raise
             except Exception as e:
                 logger.error("Navigation failed: %s", e)
                 self.save_screenshot(str(LOG_DIR / f"error_nav_{int(time.time())}.png"))
@@ -118,36 +127,35 @@ class ResilientDriver(BrowserInterface):
         timeout_seconds: int | None = None,
         max_retries: int | None = None,
     ) -> bool:
-        """Navigate to a URL with timeout recovery and retry.
+        """Navigate to a URL with timeout recovery and retry."""
+        if self._policy_guard is not None:
+            try:
+                self._policy_guard.check_navigation_url(url)
+            except PolicyViolationError:
+                return False
 
-        Unlike ``get()``, this method never raises a TimeoutException to the
-        caller.  On transient failures it retries up to *max_retries* times;
-        on permanent failure it returns ``False`` so the caller can skip the
-        URL gracefully instead of crashing the session.
-
-        Args:
-            url: The URL to navigate to.
-            timeout_seconds: Page load timeout in seconds.
-                             Defaults to ``_NAV_TIMEOUT_SECONDS`` (30 s).
-            max_retries: How many times to retry before giving up.
-                         Defaults to ``_NAV_MAX_RETRIES`` (2).
-
-        Returns:
-            ``True`` if navigation succeeded, ``False`` on permanent failure.
-        """
         timeout = timeout_seconds if timeout_seconds is not None else self._NAV_TIMEOUT_SECONDS
         retries = max_retries if max_retries is not None else self._NAV_MAX_RETRIES
 
         for attempt in range(1, retries + 1):
             try:
-                # Try setting page load timeout if the underlying driver supports it.
-                # Absent attribute degrades silently (Playwright handles timeouts differently).
                 set_timeout = getattr(self._driver, "set_page_load_timeout", None)
                 if callable(set_timeout):
                     set_timeout(timeout)
 
                 self._requested_url = None if url == "about:blank" else url
                 self._driver.get(url)
+                raw_current = self._driver.current_url
+                if self._policy_guard is not None and isinstance(raw_current, str) and raw_current:
+                    try:
+                        self._policy_guard.check_navigation_url(raw_current)
+                    except PolicyViolationError:
+                        self._requested_url = None
+                        try:
+                            self._driver.get("about:blank")
+                        except Exception:
+                            pass
+                        return False
                 return True
 
             except Exception as exc:

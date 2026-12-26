@@ -372,6 +372,7 @@ def test_guard_check_config_output_and_resolved_log_ready_record(
     from auto_apply import main as main_mod
     from auto_apply.domain import config as domain_config
     from auto_apply.domain.models.profile import UserProfile
+    from auto_apply.domain.ports.profile_repository_port import ProfileRepositoryPort
     from auto_apply.infrastructure import composition_root
     from auto_apply.infrastructure.composition_root import build_app_services
 
@@ -382,7 +383,41 @@ def test_guard_check_config_output_and_resolved_log_ready_record(
     monkeypatch.setattr(domain_config, "LOG_DIR", log_dir)
 
     profile = UserProfile.model_validate(_valid_profile_dict())
-    fake_repo = SimpleNamespace(load_profile=lambda _name: profile)
+
+    class _CheckConfigProfileRepo:
+        storage_dir: Path = data_dir / "profiles"
+
+        def list_profiles(self) -> list[str]:
+            return [profile.profile_name]
+
+        def load_profile(self, _name_or_path: str) -> UserProfile | None:
+            return profile
+
+        def save_profile(self, *args: object, **kwargs: object) -> object:
+            _ = (args, kwargs)
+            return self.storage_dir / f"{profile.profile_name}.json"
+
+        def import_profile(self, source_path: Path) -> Path:
+            return self.storage_dir / source_path.name
+
+        def check_plaintext_export_allowed(self) -> None:
+            return None
+
+        def export_profile(
+            self,
+            name: str,
+            destination_dir: Path,
+            overwrite: bool = False,
+        ) -> Path:
+            _ = overwrite
+            return destination_dir / f"{name}.json"
+
+        def delete_profile(self, name: str) -> bool:
+            _ = name
+            return False
+
+    fake_repo = _CheckConfigProfileRepo()
+    assert isinstance(fake_repo, ProfileRepositoryPort)
     main_mod._print_check_config(fake_repo)
     out = capsys.readouterr().out
 

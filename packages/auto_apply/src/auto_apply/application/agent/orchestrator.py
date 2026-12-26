@@ -164,6 +164,7 @@ class AgentOrchestrator:
         behavior_parameters: BehaviorParameters | None = None,
         research_session: ResearchSessionPort | None = None,
         page_action: Any | None = None,
+        policy_guard: Any | None = None,
     ) -> None:
         """Initializes all orchestrator components.
 
@@ -227,6 +228,32 @@ class AgentOrchestrator:
         # at teardown, to write how AA acted into the session report. Duck-
         # typed for the same reason as the monitors above.
         self._page_action: Any | None = page_action
+        self._policy_guard: Any | None = policy_guard
+
+        raw_retries = registry.get_effective_config(
+            "task_retry_limit", self.MAX_TASK_RETRIES
+        )
+        self._max_task_retries: int = (
+            raw_retries
+            if (
+                isinstance(raw_retries, int)
+                and not isinstance(raw_retries, bool)
+                and raw_retries >= 0
+            )
+            else self.MAX_TASK_RETRIES
+        )
+        raw_ckpt = registry.get_effective_config(
+            "checkpoint_interval_actions", self.CHECKPOINT_INTERVAL
+        )
+        ckpt_interval: int = (
+            raw_ckpt
+            if (
+                isinstance(raw_ckpt, int)
+                and not isinstance(raw_ckpt, bool)
+                and raw_ckpt >= 1
+            )
+            else self.CHECKPOINT_INTERVAL
+        )
 
         # ── Session report (accumulates application outcomes incrementally)
         self._session_report = SessionReport(
@@ -244,7 +271,7 @@ class AgentOrchestrator:
         self.dedup_manager = DeduplicationManager()
         self.checkpoint_manager = CheckpointManager(
             storage_path=profile.get_checkpoint_path(),
-            checkpoint_interval=self.CHECKPOINT_INTERVAL,
+            checkpoint_interval=ckpt_interval,
         )
 
         # ── Health monitors — injected, started as daemon threads in run() ─
@@ -917,25 +944,38 @@ class AgentOrchestrator:
 
         logger.info("Resolving URL to Job | url=%.80s", url)
 
-        # ── 2. Build a Job object from the URL ───────────────────────────────
-        if self._job_posting_resolver is not None:
-            job = self._job_posting_resolver.resolve(url, driver=self._driver)
-        else:
-            # Graceful fallback: if resolver is not injected (should only happen
-            # in legacy tests), replicate the old inline stub logic.
-            parsed = urlparse(url)
-            domain = parsed.netloc.replace("www.", "").split(".")[0].title()
-            path_parts = [p.replace("-", " ").replace("_", " ")
-                          for p in parsed.path.strip("/").split("/")
-                          if p and not p.isdigit() and len(p) > 3]
-            title_hint = path_parts[-1].title() if path_parts else "Job Opening"
-            job = Job(
-                title=title_hint[:200],
-                company=domain[:200] or "Unknown Company",
-                url=url,
-                location=None,
-                source="user_direct_input",
+        from auto_apply.domain.options.models import PolicyViolationError  # noqa: PLC0415
+
+        try:
+            if self._policy_guard is not None:
+                self._policy_guard.check_navigation_url(url)
+
+            # ── 2. Build a Job object from the URL ───────────────────────────
+            if self._job_posting_resolver is not None:
+                job = self._job_posting_resolver.resolve(url, driver=self._driver)
+            else:
+                parsed = urlparse(url)
+                domain = parsed.netloc.replace("www.", "").split(".")[0].title()
+                path_parts = [
+                    p.replace("-", " ").replace("_", " ")
+                    for p in parsed.path.strip("/").split("/")
+                    if p and not p.isdigit() and len(p) > 3
+                ]
+                title_hint = path_parts[-1].title() if path_parts else "Job Opening"
+                job = Job(
+                    title=title_hint[:200],
+                    company=domain[:200] or "Unknown Company",
+                    url=url,
+                    location=None,
+                    source="user_direct_input",
+                )
+        except PolicyViolationError as exc:
+            logger.info(
+                "Skipping URL blocked by domain policy | url=%s reason=%s",
+                url,
+                exc,
             )
+            return
 
         # ── 3. Determine next task and queue ─────────────────────────────────
         mode = self._get_execution_mode()
@@ -1024,6 +1064,27 @@ class AgentOrchestrator:
         job: Job = task.payload
         app_wf = self._get_workflow("ApplicationsWorkflow")
         batch_scheduler = app_wf.batch_scheduler
+
+        if batch_scheduler is None:
+            if self.task_queue.has_applied_previously(
+                job.url, job_key=compute_job_key(job).as_string
+            ):
+                logger.info(
+                    "Skipping duplicate | %s @ %s (already applied in a previous session)",
+                    job.title, job.company,
+                )
+                from auto_apply.domain.models.application_evidence import ApplicationEvidence  # noqa: PLC0415
+                evidence = ApplicationEvidence(
+                    pre_submit_url=job.url,
+                    page_title_before=job.title,
+                    outcome="USER_SKIPPED",
+                    confidence=1.0,
+                    error_message="Duplicate — applied in a previous session",
+                )
+                self._session_report.record_application(job, evidence)
+                return
+            self._process_batch(job.company or "direct", [job], None)
+            return
 
         if batch_scheduler.buffer_job(job):
             # Job accepted into the buffer; nothing more to record here.
@@ -1240,9 +1301,13 @@ class AgentOrchestrator:
                 break
 
             # ── Cross-session deduplication: never re-apply to a known URL ────
-            if batch_scheduler.is_duplicate(
-                job.url, job_key=compute_job_key(job).as_string
-            ):
+            job_key_str = compute_job_key(job).as_string
+            is_duplicate = (
+                batch_scheduler.is_duplicate(job.url, job_key=job_key_str)
+                if batch_scheduler is not None
+                else self.task_queue.has_applied_previously(job.url, job_key=job_key_str)
+            )
+            if is_duplicate:
                 logger.debug(
                     "Already applied in prior session, skipping | url=%s",
                     job.url,
@@ -1299,7 +1364,11 @@ class AgentOrchestrator:
                     # An access barrier or trap prevented submission. Its own
                     # population: a blocked attempt is not a failed attempt.
                     self.context.update_stats("blocked", 1)
-                elif evidence.outcome in ("USER_SKIPPED", "SUBMISSION_GATE_BLOCKED"):
+                elif evidence.outcome in (
+                    "USER_SKIPPED",
+                    "SUBMISSION_GATE_BLOCKED",
+                    "POLICY_BLOCKED",
+                ):
                     # User/policy choice, not a failure. Recorded in evidence
                     # and in the session report; counted nowhere here.
                     pass
@@ -1620,7 +1689,9 @@ class AgentOrchestrator:
                 f"provider '{provider_name}' timed out during '{last_action}'"
             )
             rescheduled = self.task_queue.reschedule_for_retry(
-                current.id, error_msg
+                current.id,
+                error_msg,
+                max_retries=getattr(self, "_max_task_retries", self.MAX_TASK_RETRIES),
             )
             if rescheduled:
                 logger.info(
@@ -1962,7 +2033,9 @@ class AgentOrchestrator:
         retryable = task.task_type in {TaskType.APPLY, TaskType.RESOLVE_JOB_URL}
         if retryable:
             rescheduled = self.task_queue.reschedule_for_retry(
-                task.id, error_msg
+                task.id,
+                error_msg,
+                max_retries=getattr(self, "_max_task_retries", self.MAX_TASK_RETRIES),
             )
             if rescheduled:
                 return True

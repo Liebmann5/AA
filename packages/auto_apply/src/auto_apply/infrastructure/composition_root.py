@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from auto_apply.domain.presentation.i18n import configure_locale
@@ -640,10 +641,16 @@ def build_submit_journal(profile_name: str, effective_config: Any) -> "SubmitInt
 
     slug = _profile_slug(profile_name)
     storage = effective_config.get("storage") if isinstance(effective_config, dict) else None
+    policy_cfg = effective_config.get("policy") if isinstance(effective_config, dict) else None
+    allow_env = (
+        bool(policy_cfg.get("allow_environment_overrides", True))
+        if isinstance(policy_cfg, dict)
+        else True
+    )
     synced = detect_sync_root(JOURNALS_DIR)
     refusal = None
     if synced:
-        if synced_override(storage):
+        if synced_override(storage, allow_env_overrides=allow_env):
             logger.warning(
                 "build_submit_journal: AA's data folder is inside a synced folder (%s); "
                 "submitting is allowed because the person opted in. Two machines on "
@@ -740,10 +747,37 @@ def build_orchestrator(  # noqa: PLR0914
     )
     behavior_params = BehaviorParameters.from_config(_effective_config)
 
+    from auto_apply.application.services.policy_guard import (  # noqa: PLC0415
+        RuntimePolicyGuard,
+    )
+    from auto_apply.application.services.preflight import (  # noqa: PLC0415
+        SessionPreFlight,
+    )
+    from auto_apply.infrastructure.resilient_driver import (  # noqa: PLC0415
+        ResilientDriver,
+    )
+
+    plan = registry.get_session_plan()
+    _preflight_summary = SessionPreFlight.summarize_provenance(
+        registry.get_all_option_provenance()
+    )
+    if _preflight_summary.clamped_keys:
+        logger.debug(
+            "Session pre-flight clamped keys | keys=%s sources=%s",
+            _preflight_summary.clamped_keys,
+            _preflight_summary.policy_sources,
+        )
+    policy_guard = RuntimePolicyGuard(
+        admin_policy=registry.get_admin_policy(),
+        effective_config=_effective_config,
+        execution_mode=plan.execution_mode,
+    )
+
     _cascade_skipped = driver is not ...
     if _cascade_skipped:
         # Caller supplied a driver (or explicit None) — skip the cascade.
-        pass
+        if isinstance(driver, ResilientDriver):
+            driver.set_policy_guard(policy_guard)
     else:
         driver_registry = DriverRegistry()
         try:
@@ -785,7 +819,12 @@ def build_orchestrator(  # noqa: PLR0914
         except Exception as _exc:
             logger.warning("build_orchestrator: PlaywrightProvider registration failed: %s", _exc)
 
-        cascade = BrowserCascade(registry, driver_registry=driver_registry, adapter_map=adapter_map)
+        cascade = BrowserCascade(
+            registry,
+            driver_registry=driver_registry,
+            adapter_map=adapter_map,
+            policy_guard=policy_guard,
+        )
         driver = cascade.acquire_driver()
 
     if driver is None and not _cascade_skipped:
@@ -803,9 +842,6 @@ def build_orchestrator(  # noqa: PLR0914
     )
 
     _extraction_observer = DiscoveryMathAuditor()
-
-    # ── Retrieve the frozen SessionPlan ──────────────────────────────────────
-    plan = registry.get_session_plan()
 
     # ── Build the mathematical perception adapter (only when a live browser exists) ──
     math_perception_port = None
@@ -908,7 +944,23 @@ def build_orchestrator(  # noqa: PLR0914
         GPT4AllAdapter,
     )
 
-    gpt4all_adapter = None if registry.is_low_resource_environment() else GPT4AllAdapter()
+    from auto_apply.domain.models.effective_config import EffectiveConfig  # noqa: PLC0415
+
+    _filter_config = registry.get_all_effective_config()
+    _active_policy = registry.get_admin_policy()
+    _gpt4all_blocked = (
+        _active_policy is not None and _active_policy.is_tool_blocked("gpt4all")
+    )
+    if registry.is_low_resource_environment() or _gpt4all_blocked:
+        gpt4all_adapter = None
+    else:
+        _gpt_settings = EffectiveConfig.from_mapping(_filter_config).gpt4all
+        gpt4all_adapter = GPT4AllAdapter(
+            model_name=_gpt_settings.model,
+            max_tokens=_gpt_settings.max_tokens,
+            temp=_gpt_settings.temperature,
+            device=_gpt_settings.device,
+        )
 
     # ── 2d. NLP-powered vetting filters (ordered cheapest→most expensive) ──────
     from auto_apply.domain.vetting.experience_filter import ExperienceFilter  # noqa: PLC0415
@@ -917,8 +969,8 @@ def build_orchestrator(  # noqa: PLR0914
 
     filter_pipeline.extend([
         ExperienceFilter(profile),
-        HardSkillsFilter(profile),
-        RoleAlignmentFilter(profile, similarity_port=text_matcher),
+        HardSkillsFilter(profile, config=_filter_config),
+        RoleAlignmentFilter(profile, similarity_port=text_matcher, config=_filter_config),
     ])
 
     # ── 3. Shared ports for the workflow layer ────────────────────────────────
@@ -1499,6 +1551,7 @@ def build_orchestrator(  # noqa: PLR0914
         provider_order_rng=behavior_params.make_rng("discovery.provider_order"),
         search_planner=_search_planner,
         engine_hosts=_engine_hosts,
+        policy_guard=policy_guard,
     )
 
     vetting_workflow = VettingWorkflow(
@@ -1521,6 +1574,7 @@ def build_orchestrator(  # noqa: PLR0914
         host_pacer=_host_pacer,
         ats_registry=_ats_registry,
         posting_reader=_posting_reader(),
+        policy_guard=policy_guard,
     )
 
     # ── Context manager — tab/window switching for offsite apply clicks ────
@@ -1535,7 +1589,7 @@ def build_orchestrator(  # noqa: PLR0914
             from auto_apply.adapters.secondary.browser.context_manager import (  # noqa: PLC0415
                 ContextManager,
             )
-            _context_manager = ContextManager(driver)
+            _context_manager = ContextManager(driver, policy_guard=policy_guard)
         except Exception as _exc:
             logger.warning(
                 "build_orchestrator: ContextManager unavailable — apply "
@@ -1725,6 +1779,7 @@ def build_orchestrator(  # noqa: PLR0914
             else build_submit_journal(getattr(profile, "profile_name", ""), _effective_config)
         ),
         form_engine_build_error=_form_engine_build_error,
+        policy_guard=policy_guard,
     )
 
     # ── 6. Orchestrator — all dependencies injected ───────────────────────────
@@ -1822,6 +1877,7 @@ def build_orchestrator(  # noqa: PLR0914
         # The shared interaction tool, for the session tally the teardown
         # writes into the session report. None without a driver.
         page_action=page_action_tool,
+        policy_guard=policy_guard,
     )
 
     logger.info(
@@ -1986,12 +2042,17 @@ def build_search_plan_preview(
     failure degrades to a generic preview with the reason named — it never
     raises into a surface.
     """
+    from auto_apply.application.services.preflight import (  # noqa: PLC0415
+        SessionPreFlight,
+    )
     from auto_apply.application.services.search_preview import (  # noqa: PLC0415
         preview_search_plan,
     )
 
     if registry is None:
         registry = CapabilitiesRegistry.build(user_profile=profile)
+    if isinstance(registry, CapabilitiesRegistry):
+        SessionPreFlight.summarize_provenance(registry.get_all_option_provenance())
     plan = registry.get_session_plan()
     planner = _build_search_planner(plan, _build_ats_registry())
     return preview_search_plan(
@@ -2133,6 +2194,7 @@ def build_session_controller(
             query_builder=query_builder,
             plan_previewer=_plan_previewer,
             submit_journal=submit_journal,
+            policy_guard=getattr(orchestrator, "_policy_guard", None),
         )
     except Exception:
         orchestrator.shutdown()
@@ -2300,6 +2362,23 @@ class ConcreteAppServices:
     ) -> None:
         """Configure session accessibility presentation from resolved settings."""
         configure_accessibility_presentation(registry)
+
+    def validate_cli_requests(
+        self,
+        cli_requests: Sequence[Any],
+    ) -> None:
+        """Validate explicit CLI option requests against active policy locks."""
+        from auto_apply.adapters.secondary.persistence.policy_manager import (  # noqa: PLC0415
+            PolicyManager,
+        )
+        from auto_apply.infrastructure.policy_resolver import (  # noqa: PLC0415
+            PolicyResolver,
+        )
+
+        PolicyResolver.validate_cli_requests(
+            cli_requests,
+            PolicyManager.load_admin_policy(),
+        )
 
     def build_install_engine(
         self,

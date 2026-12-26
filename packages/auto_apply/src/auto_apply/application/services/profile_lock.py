@@ -159,9 +159,13 @@ class ProfileLock:
             fh.close()
 
 
-def synced_override(storage_cfg: Any) -> bool:
+def synced_override(storage_cfg: Any, *, allow_env_overrides: bool = True) -> bool:
     """Has the person opted in to submitting from a synced folder?"""
-    if str(os.environ.get(ALLOW_SYNCED_ENV_VAR, "")).strip().lower() in ("1", "true", "yes"):
+    if allow_env_overrides and str(os.environ.get(ALLOW_SYNCED_ENV_VAR, "")).strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    ):
         return True
     if isinstance(storage_cfg, dict):
         return storage_cfg.get("allow_synced_profile") is True

@@ -326,6 +326,7 @@ class ApplicationsWorkflow:
         form_engine: FormStepEngine | None = None,
         submit_journal: SubmitIntentJournal | None = None,
         form_engine_build_error: str = "",
+        policy_guard: Any | None = None,
     ) -> None:
         """Initialize with all dependencies injected.
 
@@ -404,6 +405,7 @@ class ApplicationsWorkflow:
             submit_journal if submit_journal is not None else _default_submit_journal()
         )
         self._form_engine_build_error = str(form_engine_build_error or "")
+        self._policy_guard = policy_guard
         self._tokens = TokenBook()
         self._submit_attempt: _SubmitAttempt | None = None
         #: Who authorised the confirmed "may submit" click of this run.
@@ -442,14 +444,25 @@ class ApplicationsWorkflow:
         self._unidentified_streak: dict[str, int] = {}
 
         # ── Company‑batch scheduler (owned here, called by orchestrator) ──
-        if isinstance(self._config, dict) and "company_batch_threshold" in self._config:
-            batch_threshold = self._config["company_batch_threshold"]
-        else:
-            batch_threshold = self._cfg("applications.batch_threshold", 3)
-        self.batch_scheduler = CompanyBatchScheduler(
-            task_queue=self._task_queue,
-            batch_threshold=batch_threshold,
+        raw_max_steps = self._cfg("applications.max_steps_per_page", self.MAX_STEPS_PER_PAGE)
+        self._max_steps_per_page: int = max(1, int(raw_max_steps))
+
+        enable_batching = bool(
+            self._config.get("enable_company_batching", True)
+            if isinstance(self._config, dict)
+            else True
         )
+        if enable_batching:
+            if isinstance(self._config, dict) and "company_batch_threshold" in self._config:
+                batch_threshold = self._config["company_batch_threshold"]
+            else:
+                batch_threshold = self._cfg("applications.batch_threshold", 3)
+            self.batch_scheduler: CompanyBatchScheduler | None = CompanyBatchScheduler(
+                task_queue=self._task_queue,
+                batch_threshold=batch_threshold,
+            )
+        else:
+            self.batch_scheduler = None
 
     def set_approval_gate(self, gate) -> None:
         """Late-bind the HITL approval gate.
@@ -714,9 +727,36 @@ class ApplicationsWorkflow:
             "apply_target_host": _host_of(apply_url) if apply_url else "",
         })
 
+        from auto_apply.domain.options.models import PolicyViolationError  # noqa: PLC0415
+
+        def _policy_blocked_evidence(blocked_target: str, reason_msg: str) -> ApplicationEvidence:
+            logger.info(
+                "ApplicationsWorkflow: skipping application blocked by domain policy | url=%s reason=%s",
+                blocked_target,
+                reason_msg,
+            )
+            return evidence.model_copy(update={
+                "outcome": "POLICY_BLOCKED",
+                "confidence": 1.0,
+                "error_message": reason_msg[:200],
+                "landed_host": _host_of(blocked_target),
+                **self._run_statistics(),
+            })
+
+        if self._policy_guard is not None:
+            try:
+                self._policy_guard.check_navigation_url(start_url)
+            except PolicyViolationError as exc:
+                return _policy_blocked_evidence(start_url, str(exc))
+
         try:
             self._navigate(start_url)
+        except PolicyViolationError as exc:
+            return _policy_blocked_evidence(start_url, str(exc))
         except Exception as exc:
+            err_text = str(exc)
+            if "refused by policy blocked_domains" in err_text or "outside policy allowed_domains" in err_text:
+                return _policy_blocked_evidence(start_url, err_text)
             logger.warning(
                 "ApplicationsWorkflow: navigation failed | url=%s error=%s",
                 start_url,
@@ -725,13 +765,18 @@ class ApplicationsWorkflow:
             return evidence.model_copy(update={
                 "outcome": "FAILED_NAVIGATION",
                 "confidence": 0.95,
-                "error_message": str(exc)[:200],
+                "error_message": err_text[:200],
                 **self._run_statistics(),
             })
 
         self._route_unconfirmed = False
         visited: set[str] = {job.url, posting_url, start_url}
         current = self._current_url(default=start_url)
+        if self._policy_guard is not None:
+            try:
+                self._policy_guard.check_navigation_url(current)
+            except PolicyViolationError as exc:
+                return _policy_blocked_evidence(current, str(exc))
         visited.add(current)
         max_hops = self._cfg("applications.max_apply_hops", 3)
         hops = 0
@@ -777,11 +822,26 @@ class ApplicationsWorkflow:
                     )
                 hops += 1
                 visited.add(href)
+                if self._policy_guard is not None:
+                    try:
+                        self._policy_guard.check_navigation_url(href)
+                    except PolicyViolationError as exc:
+                        return _policy_blocked_evidence(href, str(exc))
                 try:
                     self._navigate(href)
+                except PolicyViolationError as exc:
+                    return _policy_blocked_evidence(href, str(exc))
                 except Exception as exc:
-                    return self._route_failed(evidence, href, str(exc)[:200])
+                    err_text = str(exc)
+                    if "refused by policy blocked_domains" in err_text or "outside policy allowed_domains" in err_text:
+                        return _policy_blocked_evidence(href, err_text)
+                    return self._route_failed(evidence, href, err_text[:200])
                 current = self._current_url(default=href)
+                if self._policy_guard is not None:
+                    try:
+                        self._policy_guard.check_navigation_url(current)
+                    except PolicyViolationError as exc:
+                        return _policy_blocked_evidence(current, str(exc))
                 visited.add(current)
                 if not evidence.apply_target_host:
                     evidence = evidence.model_copy(update={
@@ -806,11 +866,18 @@ class ApplicationsWorkflow:
                 if self._context_manager is not None:
                     try:
                         self._context_manager.switch_to_new_tab()
+                    except PolicyViolationError as exc:
+                        return _policy_blocked_evidence(url, str(exc))
                     except Exception:
                         pass
                 after_url, _after_title, after_html = self._page_snapshot(
                     fallback_url=url
                 )
+                if self._policy_guard is not None and after_url:
+                    try:
+                        self._policy_guard.check_navigation_url(after_url)
+                    except PolicyViolationError as exc:
+                        return _policy_blocked_evidence(after_url, str(exc))
                 if after_url != url:
                     hops += 1
                     visited.add(after_url)
@@ -1372,6 +1439,8 @@ class ApplicationsWorkflow:
             return 0
 
         actions = [a for a in getattr(plan, "actions", []) if self._is_safe_fill(a)]
+        max_steps = getattr(self, "_max_steps_per_page", self.MAX_STEPS_PER_PAGE)
+        actions = actions[: max(1, int(max_steps))]
         if not actions:
             return 0
 
@@ -2368,6 +2437,18 @@ class ApplicationsWorkflow:
             *outcome* is the ApplicationEvidence outcome to record and *detail*
             explains why, for the log and the evidence error_message.
         """
+        if self._policy_guard is not None:
+            from auto_apply.domain.options.models import PolicyViolationError  # noqa: PLC0415
+
+            try:
+                self._policy_guard.check_irreversible_action("submit")
+            except PolicyViolationError as exc:
+                return (
+                    False,
+                    "POLICY_BLOCKED",
+                    str(exc)[:200],
+                )
+
         ctx = self._checkpoint_context(Checkpoint.BEFORE_FORM_SUBMIT, job)
 
         try:
@@ -3489,6 +3570,7 @@ class ApplicationsWorkflow:
             "FAILED_NAVIGATION",
             "CAPTCHA_BLOCKED",
             "ACCOUNT_REQUIRED",
+            "POLICY_BLOCKED",
         ):
             self._record_application_outcome(evidence)
             return evidence
@@ -3692,6 +3774,14 @@ class ApplicationsWorkflow:
         otherwise only the person's explicit "click it" allows it. A policy
         that raised, or a required review with no gate, is ``"blocked"``.
         """
+        if self._policy_guard is not None:
+            from auto_apply.domain.options.models import PolicyViolationError  # noqa: PLC0415
+
+            try:
+                self._policy_guard.check_irreversible_action("submit")
+            except PolicyViolationError:
+                return "blocked"
+
         try:
             ctx = self._checkpoint_context(Checkpoint.BEFORE_FORM_SUBMIT, job)
             pause = bool(self._interrupt_policy.should_pause(Checkpoint.BEFORE_FORM_SUBMIT, ctx))

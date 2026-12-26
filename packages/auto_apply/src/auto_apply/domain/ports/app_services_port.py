@@ -13,7 +13,7 @@ and side-effect-free.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -373,6 +373,13 @@ class AppServices(Protocol):
         registry: RegistryPort | None = None,
     ) -> None:
         """Configure session accessibility presentation from resolved settings."""
+        ...
+
+    def validate_cli_requests(
+        self,
+        cli_requests: Sequence[Any],
+    ) -> None:
+        """Validate explicit CLI option requests against active policy locks."""
         ...
 
     def build_install_engine(

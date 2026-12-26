@@ -471,6 +471,8 @@ class DatabaseManager(WorkQueuePort):
         task_id: str,
         error_message: str,
         backoff_base_seconds: float = 30.0,
+        *,
+        max_retries: int | None = None,
     ) -> bool:
         """Mark a failed task for retry with exponential backoff.
 
@@ -503,9 +505,14 @@ class DatabaseManager(WorkQueuePort):
                 )
                 return False
 
+            retry_limit = (
+                MAX_RETRY_ATTEMPTS
+                if max_retries is None
+                else max(0, int(max_retries))
+            )
             retry_count = (row["retry_count"] or 0) + 1
 
-            if retry_count > MAX_RETRY_ATTEMPTS:
+            if retry_count > retry_limit:
                 conn.execute(
                     """UPDATE work_queue
                        SET status = 'PERMANENTLY_FAILED',
@@ -513,7 +520,7 @@ class DatabaseManager(WorkQueuePort):
                            updated_at = ?
                        WHERE id = ?""",
                     (
-                        f"Max retries ({MAX_RETRY_ATTEMPTS}) exceeded. "
+                        f"Max retries ({retry_limit}) exceeded. "
                         f"Last error: {error_message[:200]}",
                         datetime.now(timezone.utc).isoformat(),
                         task_id,
@@ -549,7 +556,7 @@ class DatabaseManager(WorkQueuePort):
             logger.info(
                 "Task rescheduled for retry %d/%d | wait=%.0fs | id=%s",
                 retry_count,
-                MAX_RETRY_ATTEMPTS,
+                retry_limit,
                 backoff_seconds,
                 task_id[:8],
             )

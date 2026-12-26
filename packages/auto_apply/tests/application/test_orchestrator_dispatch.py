@@ -43,6 +43,7 @@ def _orchestrator_with_workflows(**workflows) -> AgentOrchestrator:
     orch.task_queue = MagicMock()  # must NOT be used by the migrated handlers
     orch._workflows = workflows
     orch._session_report = MagicMock()
+    orch._policy_guard = None
     # Default a session_plan to full_pipeline for most tests, can be overridden
     orch.session_plan = SessionPlan(session_id="test")
     return orch
@@ -260,6 +261,7 @@ def _full_orchestrator(**extra_services):
     orch._browser_monitor = extra_services.pop("_browser_monitor", None)
     orch._network_monitor = extra_services.pop("_network_monitor", None)
     orch._captcha_resolver = extra_services.pop("_captcha_resolver", None)
+    orch._policy_guard = extra_services.pop("_policy_guard", None)
 
     # HITL wiring
     orch.event_bus = extra_services.pop("event_bus", MagicMock())

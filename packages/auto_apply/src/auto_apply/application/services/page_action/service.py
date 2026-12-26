@@ -203,6 +203,10 @@ class PageActionService:
                 self._pacing.macro_pause()  # Simulate reading the freshly loaded page.
                 return ActionResult(True)
             except Exception as exc:
+                from auto_apply.domain.options.models import PolicyViolationError  # noqa: PLC0415
+
+                if isinstance(exc, PolicyViolationError):
+                    return ActionResult(False, reason=str(exc))
                 last_reason = str(exc)
                 logger.warning(
                     "navigate failed | attempt=%d/%d url=%s error=%s",

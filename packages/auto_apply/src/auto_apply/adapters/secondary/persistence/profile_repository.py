@@ -25,9 +25,11 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from auto_apply.adapters.secondary.persistence.policy_manager import PolicyManager
 from auto_apply.adapters.secondary.security.data_protection import DataVault
 from auto_apply.domain.config import PROFILES_DIR
 from auto_apply.domain.models.profile import UserProfile
+from auto_apply.domain.options.models import PolicyViolationError
 from auto_apply.resources.assets_manager import AssetsManager
 
 if TYPE_CHECKING:
@@ -215,44 +217,26 @@ class ProfileRepository:
             raise ValueError(f"Invalid profile format: {exc}") from exc
         return self.save_profile(profile)
 
+    def check_plaintext_export_allowed(self) -> None:
+        """Raise PolicyViolationError if active policy forbids plaintext profile export."""
+        policy = PolicyManager.load_admin_policy()
+        if (
+            policy is not None
+            and policy.enforcement_tier != "recommended"
+            and policy.allow_plaintext_export is False
+        ):
+            logger.warning(
+                "Policy lock refused plaintext profile export | "
+                "key=policy.allow_plaintext_export effective=False"
+            )
+            raise PolicyViolationError(
+                "Plaintext profile export is disabled by active policy "
+                "(allow_plaintext_export=false). No file was written."
+            )
+
     def export_profile(self, name: str, destination_dir: Path, overwrite: bool = False) -> Path:
-        """Writes a plaintext JSON copy of a stored profile to a user-chosen directory.
-
-        The custody complement of :meth:`import_profile`: a person who can
-        bring a profile in can take one away — which matters on a borrowed or
-        library machine, where the profile store is not theirs.
-
-        Exported files are **plaintext JSON BY DESIGN** — portable to any
-        machine, any repository, any vault state. The stored profile and its
-        encryption state are never touched. Two guards make the silent-
-        downgrade defect in this file's history (a wizard writing plaintext
-        bytes over the stored encrypted profile) unexpressible:
-
-            1. The destination may never resolve inside ``storage_dir`` — an
-               export cannot target the store, so it cannot overwrite it.
-            2. An existing destination file is only replaced when the caller
-               passed ``overwrite=True`` explicitly.
-
-        The write itself goes through the repository's own atomic writer —
-        this method never writes bytes outside that one path.
-
-        Args:
-            name: The stored profile's name (its file stem), e.g. ``"ada"``.
-            destination_dir: An existing directory the user chose — their own
-                media, typically. The export is written as ``<name>.json``
-                inside it.
-            overwrite: Replace an existing destination file. Defaults to False.
-
-        Returns:
-            The absolute path of the written file.
-
-        Raises:
-            ValueError: For a path-traversal name or destination, a
-                destination that is not an existing directory, a destination
-                inside the profile store, or a profile that cannot be loaded.
-            FileExistsError: When the destination file exists and
-                ``overwrite`` is False.
-        """
+        """Writes a plaintext JSON copy of a stored profile to a user-chosen directory."""
+        self.check_plaintext_export_allowed()
         clean = str(name).strip()
         if not clean or "/" in clean or "\\" in clean or ".." in clean:
             raise ValueError(f"not a plain profile name: {name!r}")

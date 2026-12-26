@@ -11,7 +11,8 @@
 # Browser behaviour
 # ─────────────────────────────────────────────────────────────────────────────
 headless_mode: false
-browser_timeout_seconds: 30
+# Driver command-socket timeout: 120 (default), matching Selenium's 120 s client default.
+browser_timeout_seconds: 120
 page_load_timeout_seconds: 20
 #! Bound on resolving a Playwright element handle for a JS call (was a 30s
 #! driver default; one stale element cost 30s per call down the click ladder).
@@ -88,7 +89,8 @@ checkpoint_interval_actions: 5
 # Evasion
 # ─────────────────────────────────────────────────────────────────────────────
 enable_human_timing: true
-enable_fingerprint_spoofing: true
+# Synthetic fingerprint spoofing: false (default); planned, preserving native signals.
+enable_fingerprint_spoofing: false
 # Micro-timing (typing cadence, quick mouse movements)
 min_action_delay_ms: 500           # floor for action pacing
 max_action_delay_ms: 2000          # ceiling for action pacing
@@ -394,3 +396,33 @@ comprehension_transitions:
   new_windows_per_action: 4
   # Error template similarity threshold tau for learned error nodes (ALG-001 Ruzicka).
   error_skeleton_tau: 0.7
+
+# ─── Network egress & robots compliance ──────────────────────────────────────
+egress:
+  # Four-mode robots policy: "compliant" (default) | "respectful" | "user-directed" | "custom".
+  robots_mode: "compliant"
+
+# ─── Policy boundary defaults ────────────────────────────────────────────────
+policy:
+  allowed_domains: []
+  blocked_domains: []
+  allow_environment_overrides: true
+  allow_custom_browser_binaries: true
+  allow_debug_unredacted_console: false
+  allow_plaintext_export: true
+
+# ─── Optional outside API providers ($0.00 default cap) ──────────────────────
+providers:
+  max_spending_cap_usd: 0.0
+  ats_public_boards:
+    enabled: false
+    spending_cap_usd: 0.0
+    rate_ceiling_rpm: 30
+  external_llm:
+    enabled: false
+    spending_cap_usd: 0.0
+    rate_ceiling_rpm: 20
+  external_captcha_service:
+    enabled: false
+    spending_cap_usd: 0.0
+    rate_ceiling_rpm: 10

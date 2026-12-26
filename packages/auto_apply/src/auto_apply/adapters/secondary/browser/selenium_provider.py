@@ -137,6 +137,13 @@ class SeleniumProvider:
                 f"SeleniumProvider could not start {browser_type!r}: {exc}"
             ) from exc
 
+        cmd_timeout = config.get("command_timeout_seconds")
+        if isinstance(cmd_timeout, (int, float)) and not isinstance(cmd_timeout, bool) and cmd_timeout > 0:
+            executor = getattr(driver, "command_executor", None)
+            client_cfg = getattr(executor, "client_config", None)
+            if client_cfg is not None and hasattr(client_cfg, "timeout"):
+                client_cfg.timeout = float(cmd_timeout)
+
         try:
             driver.set_window_size(width, height)
         except Exception:
@@ -164,7 +171,11 @@ class SeleniumProvider:
             2. ``config["browser_binary_path"]`` (from runtime_defaults.yaml)
             3. ``None`` (let Selenium auto-detect from ``PATH``)
         """
-        env_binary = os.environ.get("AA_BROWSER_BINARY_PATH")
+        if config.get("allow_custom_browser_binaries", True) is False:
+            return None
+
+        allow_env = config.get("allow_environment_overrides", True) is not False
+        env_binary = os.environ.get("AA_BROWSER_BINARY_PATH") if allow_env else None
         if env_binary:
             p = Path(env_binary)
             if p.exists():
@@ -201,7 +212,11 @@ class SeleniumProvider:
         the Chrome resolver's env-var warning.  All checks are filesystem
         existence and filename shape only — never an execution.
         """
-        env_fx = os.environ.get("AA_FIREFOX_BINARY_PATH")
+        if config.get("allow_custom_browser_binaries", True) is False:
+            return None
+
+        allow_env = config.get("allow_environment_overrides", True) is not False
+        env_fx = os.environ.get("AA_FIREFOX_BINARY_PATH") if allow_env else None
         if env_fx:
             p = Path(env_fx)
             if p.exists():
@@ -227,7 +242,7 @@ class SeleniumProvider:
                 config_fx,
             )
 
-        generic = os.environ.get("AA_BROWSER_BINARY_PATH")
+        generic = os.environ.get("AA_BROWSER_BINARY_PATH") if allow_env else None
         if generic:
             if "firefox" in Path(generic).name.lower():
                 p = Path(generic)
@@ -262,7 +277,8 @@ class SeleniumProvider:
             3. ``config["browser_profile_path"]``
             4. ``None`` (use ephemeral profile per session)
         """
-        env_profile = os.environ.get("USER_DATA_DIR")
+        allow_env = config.get("allow_environment_overrides", True) is not False
+        env_profile = os.environ.get("USER_DATA_DIR") if allow_env else None
         if env_profile:
             return env_profile
 
@@ -291,7 +307,11 @@ class SeleniumProvider:
             2. ``config["chromedriver_path"]``
             3. ``None`` (let Selenium auto-detect)
         """
-        env_driver = os.environ.get("AA_CHROMEDRIVER_PATH")
+        if config.get("allow_custom_browser_binaries", True) is False:
+            return None
+
+        allow_env = config.get("allow_environment_overrides", True) is not False
+        env_driver = os.environ.get("AA_CHROMEDRIVER_PATH") if allow_env else None
         if env_driver:
             p = Path(env_driver)
             if p.exists():

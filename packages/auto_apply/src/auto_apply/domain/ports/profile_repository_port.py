@@ -53,6 +53,10 @@ class ProfileRepositoryPort(Protocol):
         """Copy an external profile file into the managed profile directory."""
         ...
 
+    def check_plaintext_export_allowed(self) -> None:
+        """Raise PolicyViolationError when active policy forbids plaintext export."""
+        ...
+
     def export_profile(self, name: str, destination_dir: Path, overwrite: bool = False) -> Path:
         """Export a stored profile as plaintext JSON to a user-chosen directory.
 

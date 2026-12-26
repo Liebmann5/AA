@@ -1,19 +1,11 @@
-"""Handles the loading of the enterprise Admin Policy file.
+"""Handles loading of the application-folder policy file (aa_policy.json).
 
-This module implements the "Library Mode" zero-intrusiveness security model.
-Instead of prompting for OS-level admin credentials (which breaks portability,
-causes antivirus flags, and fails on restricted networks), it strictly looks
-for an aa_policy.json file in the application's root directory.
-
-Security Delegation:
-    AA delegates policy protection to the host Operating System's file system.
-    IT administrators drop aa_policy.json next to the executable and set
-    the OS file permissions to "Read-Only" for standard users. AA respects
-    the file; the OS protects the file.
-
-    This approach is identical to how Chrome and Firefox deploy enterprise
-    policies — no elevation prompts, no admin APIs, just a file the app
-    reads and the OS protects.
+Note on Policy Source Provenance:
+    In the current application-folder layout, ``aa_policy.json`` sits next to
+    the application root and is NOT protected by an operating-system kernel
+    policy store on user-writable installations. Loaded policies therefore
+    record ``policy_source="app_folder_policy_file_unprotected"`` rather than
+    claiming OS-enforced tamper resistance.
 """
 
 import json
@@ -22,6 +14,7 @@ from pathlib import Path
 
 from auto_apply.domain.config import APP_ROOT
 from auto_apply.domain.models.policy import AdminPolicy
+from auto_apply.domain.options.models import UNPROTECTED_APP_FOLDER_POLICY_SOURCE
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +56,9 @@ class PolicyManager:
             with open(policy_path, encoding="utf-8") as f:
                 data = json.load(f)
 
+            if isinstance(data, dict) and "policy_source" not in data:
+                data = dict(data)
+                data["policy_source"] = UNPROTECTED_APP_FOLDER_POLICY_SOURCE
             policy = AdminPolicy.from_dict(data)
             logger.info("Admin policy loaded | %s", policy)
             return policy

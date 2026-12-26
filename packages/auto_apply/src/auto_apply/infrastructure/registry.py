@@ -33,10 +33,12 @@ Example:
 """
 
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from auto_apply.domain.models.capability_profile import (
@@ -62,6 +64,13 @@ from auto_apply.domain.models.browser_candidates import (
     CANDIDATE_PRIORITY,
     build_filtered_candidates,
 )
+from auto_apply.domain.options.catalog import build_defaults_mapping
+from auto_apply.domain.options.models import ResolvedOptionValue
+from auto_apply.domain.options.requests import (
+    CLIOptionRequest,
+    extract_env_option_requests,
+)
+from auto_apply.infrastructure.policy_resolver import PolicyResolver, ResolvedConfig
 
 logger = logging.getLogger(__name__)
 
@@ -101,167 +110,7 @@ def _new_session_id() -> str:
     return str(uuid.uuid4())
 
 
-_RUNTIME_DEFAULTS_FALLBACK: dict[str, Any] = {
-    "headless_mode": False,
-    "browser_timeout_seconds": 30,
-    "page_load_timeout_seconds": 20,
-    "js_handle_timeout_ms": 2000,
-    "navigation_retries": 3,
-    "occlusion_guard": True,
-    "force_analysis_tier": "",
-    "infinite_scroll_settle_s": 2.0,
-    "scroll_settle_timeout_s": 0.6,
-    # Pointer/wheel motion: selection + override slots only. The named
-    # profiles' field values live ONCE in domain/models/motion_profile.py.
-    "motion": {
-        "profile": "human",
-        "allow_js_click": True,
-        "overrides": {},
-        "profiles": {},
-    },
-    "preferred_browser_order": ["chrome", "firefox", "edge", "safari"],
-    "framework_order": ["playwright", "selenium", "camoufox"],
-    "max_applications_per_session": 25,
-    "max_applications_per_company": 3,
-    # Per-local-day cap counted across sessions since local midnight; distinct
-    # from the per-run session cap above. Mirrors runtime_defaults.yaml.
-    "daily_application_limit": 50,
-    "cooldown_days_default": 180,
-    "max_discovery_results_per_query": 30,
-    "task_retry_limit": 3,
-    "network_reconnect_timeout_seconds": 300,
-    "checkpoint_interval_actions": 5,
-    "enable_human_timing": True,
-    "enable_fingerprint_spoofing": True,
-    "min_action_delay_ms": 500,
-    "max_action_delay_ms": 2000,
-    "macro_pause_min_s": 1.2,
-    "macro_pause_max_s": 2.5,
-    "settle_min_s": 0.4,
-    "settle_max_s": 0.8,
-    # "Research is OFFERED" — collection itself is consent-gated and stays
-    # off until the user grants it (see runtime_defaults.yaml, parity-pinned).
-    "enable_research_collection": True,
-    "enable_company_batching": True,
-    "company_batch_threshold": 3,
-    "discovery_strategy": "live_browser",
-    "perception_strategy": "math",
-    "serp_reader": "pagecomp",
-    "store_session_logs": True,
-    "log_retention_days": 30,
-    "page_copy_keep_days": 90,
-    "page_copy_max_mb": 200,
-    # Accessibility defaults (mirrors runtime_defaults.yaml, parity-pinned).
-    "accessibility": {
-        "time_limits": "1x",
-        "answer_in_aa": False,
-        "focus_asked_field": True,
-        "screen_reader_mode": False,
-        "reduced_motion": False,
-        "high_contrast": False,
-        "font_scale": 1.0,
-        "audio_challenge_hint": False,
-    },
-    "vetting": {
-        "hard_skills_min_overlap": 0.5,
-        "role_alignment_threshold": 0.6,
-        "borderline_band": [0.45, 0.65],
-        "filter_weights": {
-            "ThrottlingFilter": 0.1,
-            "SpatialLocationFilter": 0.15,
-            "LogicFilters": 0.15,
-            "ExperienceFilter": 0.15,
-            "HardSkillsFilter": 0.2,
-            "RoleAlignmentFilter": 0.25,
-        },
-    },
-    "discovery": {
-        "max_concurrent_sources": 1,
-        "max_pages_per_query": 1,
-        "between_provider_pause_min": 1.0,
-        "between_provider_pause_max": 2.0,
-        "use_ats_site_search": False,
-        "ats_platforms": [],
-        "site_search_strategy": "per_platform",
-        "degradation_collapse_ratio": 0.15,
-        "degradation_page_bytes_ratio": 0.25,
-        "degradation_min_samples": 3,
-        "pagination_change_timeout_s": 4.0,
-    },
-    "applications": {
-        "max_pages": 10,
-        "form_reveal_max_scrolls": 8,
-        "max_steps_per_page": 15,
-        "dom_stabilization_timeout_s": 3.0,
-        "dom_stabilization_poll_interval_s": 0.25,
-        "custom_answer_max_tokens": 150,
-        "legacy_fallback": False,
-        "outcome_poll_ms": 500,
-        "outcome_watch_s": 15.0,
-        "outcome_watch_max_s": 60.0,
-        "form_engine": "steps",
-        "assist_mode": "auto",
-        "assist_timeout_s": 900,
-        "max_assists_per_step": 2,
-        "review_each_step": False,
-        "remember_answers": True,
-        "answer_sources": ["session", "profile", "saved", "generated"],
-        "generated_answers": False,
-        "legal_answers": "profile",
-        "min_answer_confidence": 0.75,
-        "answer_trust": "never",
-        "review_timing": "end",
-        "review_below_confidence": 0.8,
-        "overwrite_prefilled": False,
-        "acknowledge_required": True,
-        "script_fill_fallback": True,
-        "type_chunk_threshold": 240,
-        "option_match_threshold": 0.6,
-        "upload_settle_s": 8.0,
-        "upload_quiet_min_s": 1.5,
-        "reading_pause_ms_per_char": 18,
-        "reading_pause_max_s": 2.0,
-        "max_questions_per_step": 80,
-        "max_apply_hops": 3,
-        "unidentified_pages_per_site": 2,
-        "inter_action_delay_ms": 400,
-        "macro_pause_min_seconds": 0.4,
-        "macro_pause_max_seconds": 1.2,
-        "micro_delay_peak_ms": 30,
-        "typing_wpm": 80,
-        "typing_jitter_fraction": 0.15,
-        "thinking_pause_probability": 0.05,
-        "thinking_pause_min": 0.2,
-        "thinking_pause_max": 0.6,
-    },
-    "storage": {
-        "allow_synced_profile": False,
-        "medium": "auto",
-    },
-    "gpt4all": {
-        "model": "Meta-Llama-3-8B-Instruct.Q4_0.gguf",
-        "max_tokens": 512,
-        "temperature": 0.7,
-        "device": "cpu",
-    },
-    "comprehension_access": {
-        "level": "dom",
-        "max_nodes": 29000,
-        "max_bytes": 8000000,
-        "max_depth": 256,
-        "max_frame_depth": 3,
-        "frame_cap": 16,
-        "script_deadline_ms": 10000,
-        "wall_ms": 20000,
-        "prefer_cdp": True,
-    },
-    "comprehension_transitions": {
-        "settle_quiet_reads": 2,
-        "settle_t_max_s": 10.0,
-        "new_windows_per_action": 4,
-        "error_skeleton_tau": 0.7,
-    },
-}
+_RUNTIME_DEFAULTS_FALLBACK: dict[str, Any] = build_defaults_mapping()
 
 
 def _load_runtime_defaults() -> dict[str, Any]:
@@ -326,12 +175,16 @@ class CapabilitiesRegistry:
         user_profile: UserProfile,
         effective_config: dict[str, Any],
         session_plan: SessionPlan,
+        option_provenance: Mapping[str, ResolvedOptionValue] | None = None,
     ) -> None:
         self._capabilities = capabilities
         self._admin_policy = admin_policy
         self._profile = user_profile
         self._effective_config = effective_config
         self._plan = session_plan
+        self._option_provenance: Mapping[str, ResolvedOptionValue] = (
+            option_provenance if option_provenance is not None else MappingProxyType({})
+        )
 
         logger.info(
             "CapabilitiesRegistry initialized | os=%s browsers=%s low_resource=%s",
@@ -348,6 +201,8 @@ class CapabilitiesRegistry:
     def build(
         cls,
         user_profile: "UserProfile",
+        *,
+        cli_requests: Sequence[CLIOptionRequest] = (),
     ) -> "CapabilitiesRegistry":
         """Builds a fully initialized registry for the current environment.
 
@@ -377,7 +232,25 @@ class CapabilitiesRegistry:
         hw = HardwareInspector.inspect()
         plat = PlatformInspector.inspect()
 
-        available_browsers = BrowserDetector.detect_installed_browsers()
+        admin_policy: AdminPolicy | None = PolicyManager.load_admin_policy()
+        mandatory_policy = (
+            admin_policy
+            if (admin_policy is not None and admin_policy.enforcement_tier != "recommended")
+            else None
+        )
+        allow_portable_browsers = not (
+            mandatory_policy is not None
+            and (
+                mandatory_policy.allow_custom_browser_binaries is False
+                or mandatory_policy.allow_environment_overrides is False
+            )
+        )
+
+        available_browsers = (
+            BrowserDetector.detect_installed_browsers()
+            if allow_portable_browsers
+            else BrowserDetector.detect_installed_browsers(allow_portable=False)
+        )
         available_tools = ToolDetector.detect_optional_tools()
 
         is_low_resource = (
@@ -405,18 +278,31 @@ class CapabilitiesRegistry:
                 hw.cpu_cores,
             )
 
-        admin_policy: AdminPolicy | None = PolicyManager.load_admin_policy()
-
-        effective_config = cls._merge_config(
+        user_settings = (
+            user_profile.settings
+            if hasattr(user_profile, "settings")
+            else getattr(user_profile.app_config, "__dict__", {})
+        )
+        env_requests = extract_env_option_requests(os.environ)
+        resolved: ResolvedConfig = PolicyResolver.resolve(
             runtime_defaults=_RUNTIME_DEFAULTS,
-            user_settings=(
-                user_profile.settings
-                if hasattr(user_profile, "settings")
-                else getattr(user_profile.app_config, "__dict__", {})
-            ),
+            user_settings=user_settings,
             admin_policy=admin_policy,
             is_low_resource=is_low_resource,
+            cli_requests=cli_requests,
+            env_requests=env_requests,
         )
+        for notice in resolved.clamped_notices:
+            logger.info("%s", notice.format_log_line())
+        for env_notice in resolved.ignored_env_notices:
+            logger.info(
+                "Environment override ignored by policy | env_var=%s key=%s reason=%s",
+                env_notice.env_var,
+                env_notice.option_key,
+                env_notice.reason,
+            )
+
+        effective_config = resolved.effective_config
 
         # Construct BehaviorParameters from the merged config
         behavior_params = BehaviorParameters.from_config(effective_config)
@@ -441,6 +327,7 @@ class CapabilitiesRegistry:
             user_profile=user_profile,
             effective_config=effective_config,
             session_plan=plan,
+            option_provenance=resolved.provenance,
         )
 
         from auto_apply.adapters.secondary.security.policy_enforcement import (  # noqa: PLC0415
@@ -462,159 +349,14 @@ class CapabilitiesRegistry:
         admin_policy: AdminPolicy | None,
         is_low_resource: bool,
     ) -> dict[str, Any]:
-        """Merges the three config tiers into a single resolved dict.
-
-        Merge order (later overrides earlier):
-            RuntimeDefaults → UserSettings → AdminPolicy → LowResourceOverrides
-        """
-        merged = dict(runtime_defaults)
-        merged.update(user_settings)
-
-        # Browser preference reconciliation (input -> resolution -> resolved state).
-        # The profile carries the user's single pick as a declarative input
-        # (preferred_browser); the cascade reads the resolved fallback order
-        # (preferred_browser_order). Fold the pick to the FRONT of that order so a
-        # user choosing firefox tries firefox first and still falls back through the
-        # rest. Without this the pick was a dead-write: written, merged, read by none.
-        browser_pick = merged.get("preferred_browser")
-        merged.pop("preferred_browser", None)
-        if browser_pick and browser_pick != "any":
-            order = list(merged.get("preferred_browser_order", []))
-            merged["preferred_browser_order"] = [browser_pick] + [
-                b for b in order if b != browser_pick
-            ]
-
-        # Motion-behaviour reconciliation (input -> resolution -> resolved
-        # state), the same pattern as the browser pick above. The profile
-        # carries the user's choice as flat declarative inputs
-        # (motion_profile, motion_overrides); MotionConfig reads the nested
-        # motion section. Fold them in here so the two can never drift, then
-        # drop the flat keys. AdminPolicy.motion_profile is applied AFTER
-        # config_overrides below, so the named lock beats even a full-motion
-        # replacement (named fields outrank the escape hatch, as documented
-        # in docs/user_guide/admin_policy.md).
-        motion_pick = merged.get("motion_profile")
-        merged.pop("motion_profile", None)
-        motion_user_overrides = merged.get("motion_overrides")
-        merged.pop("motion_overrides", None)
-        if admin_policy is not None and admin_policy.motion_profile is not None:
-            # A locked profile is locked in full: the user's per-value
-            # overrides would otherwise retune the locked profile.
-            if motion_pick or motion_user_overrides:
-                logger.info("Admin policy locks motion; user motion settings ignored")
-            motion_pick = None
-            motion_user_overrides = None
-        if motion_pick or motion_user_overrides:
-            motion_section = dict(merged.get("motion") or {})
-            if motion_pick:
-                motion_section["profile"] = str(motion_pick)
-            if motion_user_overrides:
-                if not isinstance(motion_user_overrides, dict):
-                    raise ValueError(
-                        "motion_overrides must be a mapping of MotionProfile "
-                        f"field names to values, got "
-                        f"{type(motion_user_overrides).__name__}"
-                    )
-                overrides = dict(motion_section.get("overrides") or {})
-                overrides.update(motion_user_overrides)
-                motion_section["overrides"] = overrides
-            merged["motion"] = motion_section
-
-        # Search-platform reconciliation (the same input -> resolution ->
-        # resolved pattern as the browser pick and the motion profile). The
-        # profile carries the user's choice as a flat declarative input;
-        # SessionPlan reads the nested discovery section. Fold it in here so
-        # the two can never drift. AdminPolicy.search_platforms is applied
-        # below with the other admin overrides, so the named lock beats even
-        # a full-section config_overrides replacement.
-        platforms_pick = merged.get("search_platforms")
-        merged.pop("search_platforms", None)
-        if platforms_pick is not None:
-            if not isinstance(platforms_pick, list):
-                raise ValueError(
-                    "search_platforms must be a list of platform names, got "
-                    f"{type(platforms_pick).__name__}"
-                )
-            discovery_section = dict(merged.get("discovery") or {})
-            discovery_section["ats_platforms"] = list(platforms_pick)
-            discovery_section["use_ats_site_search"] = bool(platforms_pick)
-            merged["discovery"] = discovery_section
-
-        # Accessibility reconciliation (the same input -> resolution ->
-        # resolved pattern): the profile carries the person's choices as flat
-        # declarative inputs (accessibility_<key>); everything reads the one
-        # nested accessibility section. Unset choices inherit the YAML.
-        a11y_inputs = {
-            key[len("accessibility_"):]: merged.pop(key)
-            for key in [k for k in merged if k.startswith("accessibility_")]
-        }
-        if a11y_inputs:
-            a11y_section = dict(merged.get("accessibility") or {})
-            a11y_section.update(a11y_inputs)
-            merged["accessibility"] = a11y_section
-
-        # Answer review (ADR-026): the profile's answers_<key> choices fold
-        # into the applications section under the names the engine reads.
-        answer_inputs = {
-            key[len("answers_"):]: merged.pop(key)
-            for key in [k for k in merged if k.startswith("answers_")]
-        }
-        if answer_inputs:
-            apps_section = dict(merged.get("applications") or {})
-            names = {"trust": "answer_trust", "review_timing": "review_timing",
-                     "drafts_enabled": "generated_answers"}
-            for key, value in answer_inputs.items():
-                if key in names:
-                    apps_section[names[key]] = value
-            merged["applications"] = apps_section
-
-        if admin_policy:
-            for key, value in admin_policy.config_overrides.items():
-                merged[key] = value
-                logger.debug("Admin policy override | key=%s value=%s", key, value)
-            if admin_policy.motion_profile is not None:
-                motion_section = dict(merged.get("motion") or {})
-                motion_section["profile"] = admin_policy.motion_profile
-                merged["motion"] = motion_section
-                logger.info(
-                    "Admin policy locks motion profile | profile=%s",
-                    admin_policy.motion_profile,
-                )
-            if admin_policy.search_platforms is not None:
-                locked_platforms = list(admin_policy.search_platforms)
-                if platforms_pick:
-                    logger.info(
-                        "Admin policy locks search platforms; user "
-                        "search-platform settings ignored"
-                    )
-                discovery_section = dict(merged.get("discovery") or {})
-                discovery_section["ats_platforms"] = locked_platforms
-                discovery_section["use_ats_site_search"] = bool(locked_platforms)
-                merged["discovery"] = discovery_section
-                logger.info(
-                    "Admin policy locks search platforms | platforms=%s",
-                    locked_platforms,
-                )
-
-        if is_low_resource:
-            # NOTE: "static_fetch" was removed from these overrides on
-            # 2026-09-08 together with the STATIC_ASSISTED mode. Low-resource
-            # mode now only tightens pacing, caps, and stealth — it never
-            # selects a degraded discovery strategy, because a no-browser
-            # session is refused at startup rather than degraded into one.
-            low_resource_overrides = {
-                "max_applications_per_session": min(
-                    merged.get("max_applications_per_session", 25), 25
-                ),
-                "max_discovery_results_per_query": min(
-                    merged.get("max_discovery_results_per_query", 30), 15
-                ),
-                "min_action_delay_ms": max(merged.get("min_action_delay_ms", 500), 800),
-                "enable_fingerprint_spoofing": False,
-            }
-            merged.update(low_resource_overrides)
-
-        return merged
+        """Merges the config tiers via PolicyResolver into a single resolved dict."""
+        resolved = PolicyResolver.resolve(
+            runtime_defaults=runtime_defaults,
+            user_settings=user_settings,
+            admin_policy=admin_policy,
+            is_low_resource=is_low_resource,
+        )
+        return resolved.effective_config
 
     # =========================================================================
     # BROWSER CAPABILITY QUERIES
@@ -740,14 +482,16 @@ class CapabilitiesRegistry:
         self._effective_config[key] = value
 
     def get_effective_settings(self) -> EffectiveConfig:
-        """Returns the resolved configuration as a typed, frozen object.
-
-        Same data as ``get_all_effective_config``, read through one typed
-        name per concept. A missing key raises at construction instead of
-        defaulting silently; a consumer migrating onto this cannot misread
-        a key the way ``dict.get(key, default)`` allowed.
-        """
+        """Returns the resolved configuration as a typed, frozen object."""
         return EffectiveConfig.from_mapping(self._effective_config)
+
+    def get_option_provenance(self, key: str) -> ResolvedOptionValue | None:
+        """Return the provenance record for a catalog option key, if present."""
+        return self._option_provenance.get(key)
+
+    def get_all_option_provenance(self) -> Mapping[str, ResolvedOptionValue]:
+        """Return the immutable provenance mapping across all catalog options."""
+        return self._option_provenance
 
     # =========================================================================
     # PROFILE AND POLICY ACCESSORS
@@ -817,7 +561,7 @@ class CapabilitiesRegistry:
             browser_name=browser_name,
             browser_framework="unresolved",  # resolved later by BrowserCascade
             headless=bool(config.get("headless_mode", True)),
-            use_stealth=bool(config.get("enable_fingerprint_spoofing", True)),
+            use_stealth=bool(config.get("enable_fingerprint_spoofing", False)),
             use_stealth_driver=use_stealth_driver,
             max_concurrency=concurrency,
             ai_enabled=ai_enabled,

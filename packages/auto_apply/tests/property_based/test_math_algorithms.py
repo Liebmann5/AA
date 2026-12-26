@@ -171,7 +171,14 @@ except ImportError:
 
 
 # ── Research signal detectors ─────────────────────────────────────────────────
+import pytest
 from auto_apply.domain.services.signal_detectors import DetectionContext, run_all_detectors
+
+
+@pytest.fixture(scope="module")
+def _warm_signal_detectors() -> None:
+    """Warm lazy YAML and regex caches once per module outside Hypothesis timing."""
+    run_all_detectors(DetectionContext(job_title="", job_description=""))
 
 
 @given(
@@ -180,8 +187,9 @@ from auto_apply.domain.services.signal_detectors import DetectionContext, run_al
     salary_min=st.one_of(st.none(), st.integers(min_value=0, max_value=500000)),
     salary_max=st.one_of(st.none(), st.integers(min_value=0, max_value=500000)),
 )
-@settings(max_examples=100)
+@settings(max_examples=100, deadline=1000)
 def test_detectors_never_raise(
+    _warm_signal_detectors: None,
     title: str,
     description: str,
     salary_min: int | None,

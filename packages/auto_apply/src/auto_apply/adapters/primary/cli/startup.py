@@ -934,11 +934,13 @@ class CLIStartup:
         if not destination:
             return
 
+        from auto_apply.domain.options.models import PolicyViolationError  # noqa: PLC0415
+
         try:
             path = controller.export_profile(profile_name, Path(destination))
             print(f"  \u2713 Profile exported: {path}")  # noqa: T201
             print("    (plaintext JSON — readable on any machine, no password needed)")  # noqa: T201
-        except (ValueError, FileExistsError, OSError, RuntimeError) as exc:
+        except (ValueError, FileExistsError, OSError, RuntimeError, PolicyViolationError) as exc:
             print(f"  \u2717 Could not export: {exc}")  # noqa: T201
 
 
