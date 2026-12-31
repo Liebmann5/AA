@@ -35,9 +35,10 @@ import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from auto_apply.domain.config import DB_PATH
+import auto_apply.domain.config as _domain_config
 from auto_apply.domain.models.application_evidence import (
     BLOCKING_HISTORY_STATUSES,
     BLOCKING_OUTCOMES,
@@ -48,9 +49,23 @@ from auto_apply.domain.ports.work_queue_port import WorkQueuePort
 from auto_apply.adapters.secondary.persistence.durable_sqlite import connect as durable_connect
 
 if TYPE_CHECKING:
+    from auto_apply.domain.config import DB_PATH
     from auto_apply.domain.models.capability_profile import ResolvedCapabilityProfile
 
 logger = logging.getLogger(__name__)
+
+
+def _current_db_path() -> Path:
+    override = globals().get("DB_PATH")
+    if isinstance(override, Path):
+        return override
+    return _domain_config.DB_PATH
+
+
+def __getattr__(name: str) -> Any:
+    if name == "DB_PATH":
+        return _current_db_path()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # Maximum retry attempts for failed tasks before permanent failure.
 MAX_RETRY_ATTEMPTS: int = 3
@@ -102,7 +117,7 @@ class DatabaseManager(WorkQueuePort):
         if self._initialized:
             return
 
-        self.db_path = DB_PATH
+        self.db_path = _current_db_path()
         self._capability_profile: "ResolvedCapabilityProfile | None" = None
         self._init_schema()
         self._initialized = True

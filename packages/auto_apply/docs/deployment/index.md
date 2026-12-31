@@ -23,7 +23,7 @@ Choose the guide that matches your environment and needs.
 | ----- | -------- |
 | [Docker](docker.md) | Running AA in a containerised, headless environment. Ideal for servers, VPS, or scheduled cron jobs. |
 | [PyInstaller Portable Build](pyinstaller_portable.md) | Building a standalone `.exe` that runs from a USB drive with **zero installation** and **zero traces** on the host. The recommended way to deploy to library computers, shared machines, or any restricted environment. |
-| [Enterprise Admin Policy](../user_guide/admin_policy.md) | IT administrators deploying AA across a fleet. Covers mass deployment via Group Policy, MDM, or imaging, and how to pre‑configure `aa_policy.json` for all users. |
+| [Enterprise Admin Policy](../user_guide/admin_policy.md) | IT administrators deploying AA across a fleet. Covers OS-native mandatory policy stores (Group Policy `HKLM`, macOS Managed Preferences / `/Library/Application Support`, Linux `/etc/auto_apply/policies/policies.json`), generated ADMX/MDM templates, and `--check-policy`. |
 
 ---
 
@@ -46,8 +46,10 @@ Choose the guide that matches your environment and needs.
 
 === "I manage a fleet of computers"
 
-    Deploy `aa_policy.json` via Group Policy or MDM to enforce browser
-    restrictions, headless mode, rate limits, and data collection policies.
+    Deploy OS-managed policies via Group Policy (`AutoApply.admx`), MDM
+    (`org.autoapply.AutoApply.mobileconfig`), or root-owned `/etc/auto_apply/policies/policies.json`
+    to enforce browser restrictions, headless mode, rate limits, and data
+    collection policies.
     → Full guide: [Enterprise Admin Policy](../user_guide/admin_policy.md)
 
 ---
@@ -80,8 +82,9 @@ All deployment methods follow the same core rules:
   via environment variables or stay on the USB drive.
 - **Graceful degradation.** If a preferred browser is unavailable, AA falls
   back through the cascade automatically.
-- **Admin policy respected.** Any `aa_policy.json` found in the application
-  directory is enforced, regardless of deployment method.
+- **Admin policy respected.** Mandatory OS policy stores (and administrator-only
+  `aa_policy.json` files) enforce device-wide locks at startup, while
+  user-writable `aa_policy.json` files act as editable recommended defaults.
 
 ---
 

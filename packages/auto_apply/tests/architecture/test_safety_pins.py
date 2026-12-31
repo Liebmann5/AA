@@ -113,17 +113,19 @@ def test_no_pii_in_the_activity_stream() -> None:
 
 # ── RATCHET: who is allowed to print ─────────────────────────────────────────
 #
-# main.py is the process entry point. It prints usage, startup banners and
-# fatal errors before any surface exists to render them, so it is exempt by
-# design rather than by neglect. Everything else here is DEBT: user-facing
-# text built outside a primary adapter, which a GUI user can never see.
+#   main.py is the process entry point. It prints usage, startup banners and
+#   fatal errors before any surface exists to render them, so it is exempt by
+#   design rather than by neglect (the portable-mode banner moved to
+#   adapters/primary/cli/policy_screen.py:print_portable_banner, lowering
+#   main.py from 40 to 39). Everything else here is DEBT: user-facing
+#   text built outside a primary adapter, which a GUI user can never see.
 #
 #   session_controller.py  the Profile Check advisory block. A CLI user sees
 #                          it; a GUI user does not, because it goes to stdout.
 #   composition_root.py    one stderr write during wiring.
 #
 EXPECTED_PRINT_SITES: dict[str, int] = {
-    "main.py": 40,
+    "main.py": 39,
     "application/services/session_controller.py": 4,
     "infrastructure/composition_root.py": 1,
 }

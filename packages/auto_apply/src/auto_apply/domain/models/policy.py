@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 _NON_LOCK_FIELDS: frozenset[str] = frozenset(
     {
+        "allow_unknown_future_keys",
         "created_at",
         "created_by",
         "policy_version",
@@ -89,7 +90,9 @@ class AdminPolicy:
     allow_custom_browser_binaries: bool | None = None
     allow_debug_unredacted_console: bool | None = None
     allow_plaintext_export: bool | None = None
+    allow_audit_discovery: bool | None = None
     max_external_spending_cap_usd: float | None = None
+    allow_unknown_future_keys: bool = False
 
     # -- Arbitrary config overrides -----------------------------------------
     config_overrides: dict[str, Any] = field(default_factory=dict)
@@ -121,28 +124,33 @@ class AdminPolicy:
         """Serialize this policy to a formatted JSON string."""
         return json.dumps(self.to_dict(), indent=indent)
 
+    @property
+    def is_mandatory(self) -> bool:
+        """Return True only when this policy comes from an enforced mandatory tier."""
+        return self.enforcement_tier != "recommended"
+
     def is_browser_allowed(self, browser_name: str) -> bool:
-        """Return True if this browser is permitted by policy."""
-        if self.allowed_browsers is None:
+        """Return True if this browser is permitted by mandatory policy."""
+        if not self.is_mandatory or self.allowed_browsers is None:
             return True
         return browser_name.lower() in [b.lower() for b in self.allowed_browsers]
 
     def is_tool_blocked(self, tool_name: str) -> bool:
-        """Return True if this tool is explicitly blocked by policy."""
-        if self.blocked_tools is None:
+        """Return True if this tool is explicitly blocked by mandatory policy."""
+        if not self.is_mandatory or self.blocked_tools is None:
             return False
         return tool_name.lower() in [t.lower() for t in self.blocked_tools]
 
     def get_session_limit(self, user_limit: int | None, default_limit: int) -> int:
         """Return the effective max applications per session."""
         user_effective = user_limit if user_limit is not None else default_limit
-        if self.max_applications_per_session is not None:
+        if self.is_mandatory and self.max_applications_per_session is not None:
             return min(user_effective, self.max_applications_per_session)
         return user_effective
 
     def is_field_locked(self, field_name: str) -> bool:
-        """Return True if the given policy constraint field has been set."""
-        if field_name in _NON_LOCK_FIELDS:
+        """Return True if the given policy constraint field is locked by mandatory policy."""
+        if not self.is_mandatory or field_name in _NON_LOCK_FIELDS:
             return False
         value = getattr(self, field_name, None)
         if field_name == "config_overrides":
@@ -188,6 +196,9 @@ class AdminPolicy:
                 "no_plaintext_export"
                 if self.allow_plaintext_export is False
                 else None,
+                "no_audit_discovery"
+                if self.allow_audit_discovery is False
+                else None,
                 f"overrides({len(self.config_overrides)})"
                 if self.config_overrides
                 else None,
@@ -220,7 +231,8 @@ class AdminPolicy:
     def __repr__(self) -> str:
         active = self.active_constraint_labels()
         planned = self.planned_constraint_labels()
-        active_part = f"active=[{', '.join(active) or 'none'}]"
+        tier_label = "active" if self.is_mandatory else "recommended"
+        active_part = f"{tier_label}=[{', '.join(active) or 'none'}]"
         if planned:
             return (
                 f"AdminPolicy({active_part}, planned=[{', '.join(planned)}], "

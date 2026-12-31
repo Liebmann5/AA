@@ -1,133 +1,78 @@
-"""Handles loading of the application-folder policy file (aa_policy.json).
+"""Policy loading facade delegating to OSPolicySourceAdapter.
 
-Note on Policy Source Provenance:
-    In the current application-folder layout, ``aa_policy.json`` sits next to
-    the application root and is NOT protected by an operating-system kernel
-    policy store on user-writable installations. Loaded policies therefore
-    record ``policy_source="app_folder_policy_file_unprotected"`` rather than
-    claiming OS-enforced tamper resistance.
+Preserves the PolicyManager entry point for callers while ensuring:
+- ``load_admin_policy()`` returns ONLY verified mandatory policies (never
+  returning a recommended-tier policy where callers expect locks);
+- ``load_policy_bundle()`` returns the full mandatory + recommended bundle;
+- ``search_dir`` overrides used in unit tests evaluate ``<search_dir>/aa_policy.json``
+  with incoming ``policy_source`` stripped unless verified by OS store rules.
 """
 
-import json
+from __future__ import annotations
+
 import logging
 from pathlib import Path
 
-from auto_apply.domain.config import APP_ROOT
+import auto_apply.domain.config as _domain_config
+from auto_apply.adapters.secondary.security.os_policy_sources import (
+    OSPolicySourceAdapter,
+)
 from auto_apply.domain.models.policy import AdminPolicy
-from auto_apply.domain.options.models import UNPROTECTED_APP_FOLDER_POLICY_SOURCE
+from auto_apply.domain.ports.policy_source_port import PolicyBundle
 
 logger = logging.getLogger(__name__)
 
+_ACTIVE_POLICY_BUNDLE: PolicyBundle | None = None
+
+
+def set_active_policy_bundle(bundle: PolicyBundle | None) -> None:
+    """Cache the startup-resolved PolicyBundle for the running process."""
+    global _ACTIVE_POLICY_BUNDLE
+    _ACTIVE_POLICY_BUNDLE = bundle
+
+
+def get_active_policy_bundle() -> PolicyBundle | None:
+    """Return the startup-resolved PolicyBundle if bootstrap has run."""
+    return _ACTIVE_POLICY_BUNDLE
+
 
 class PolicyManager:
-    """Repository for reading device-level admin constraints.
+    """Repository facade for reading verified mandatory and recommended policies."""
 
-    This class is the single mechanism for loading the Admin Policy file.
-    No other code in AA reads aa_policy.json directly.
+    POLICY_FILE_NAME: str = "aa_policy.json"
 
-    The file is loaded once per session by CapabilitiesRegistry.build().
-    """
+    @staticmethod
+    def load_policy_bundle(search_dir: Path | None = None) -> PolicyBundle:
+        """Load the complete mandatory + recommended policy bundle."""
+        if search_dir is None and _ACTIVE_POLICY_BUNDLE is not None:
+            return _ACTIVE_POLICY_BUNDLE
 
-    POLICY_FILE_NAME = "aa_policy.json"
+        app_pol = (
+            (search_dir / PolicyManager.POLICY_FILE_NAME)
+            if search_dir is not None
+            else (_domain_config.APP_ROOT / PolicyManager.POLICY_FILE_NAME)
+        )
+        adapter = OSPolicySourceAdapter(
+            app_root_policy_path=app_pol,
+            recommended_paths=() if search_dir is not None else None,
+        )
+        return adapter.load_policy_bundle()
 
     @staticmethod
     def load_admin_policy(search_dir: Path | None = None) -> AdminPolicy | None:
-        """Locates and loads the admin policy file if it exists.
-
-        Args:
-            search_dir: Optional override for testing. Defaults to APP_ROOT.
-
-        Returns:
-            The parsed AdminPolicy, or None if no file exists.
-        """
-        target_dir = search_dir or APP_ROOT
-        policy_path = target_dir / PolicyManager.POLICY_FILE_NAME
-
-        if not policy_path.exists():
-            logger.debug(
-                "No admin policy file found at %s — running unrestricted",
-                policy_path,
-            )
-            return None
-
-        try:
-            logger.info("Admin policy detected at %s — loading", policy_path)
-
-            with open(policy_path, encoding="utf-8") as f:
-                data = json.load(f)
-
-            if isinstance(data, dict) and "policy_source" not in data:
-                data = dict(data)
-                data["policy_source"] = UNPROTECTED_APP_FOLDER_POLICY_SOURCE
-            policy = AdminPolicy.from_dict(data)
-            logger.info("Admin policy loaded | %s", policy)
-            return policy
-
-        except json.JSONDecodeError as exc:
-            # Malformed file is a potential tamper indicator. Log critically
-            # but fail safe by returning None (unrestricted mode).
-            logger.critical(
-                "Admin policy file is malformed (invalid JSON) | error=%s", exc
-            )
-            return None
-
-        except Exception as exc:
-            logger.error(
-                "Unexpected error reading admin policy | error=%s", exc
-            )
-            return None
+        """Return the active mandatory AdminPolicy, or None when no mandatory policy exists."""
+        bundle = PolicyManager.load_policy_bundle(search_dir=search_dir)
+        return bundle.mandatory
 
     @staticmethod
-    def create_template_policy(target_dir: Path | None = None) -> Path:
-        """Generates a template policy file for IT administrators.
+    def load_recommended_policy(search_dir: Path | None = None) -> AdminPolicy | None:
+        """Return the active recommended-tier policy defaults, or None."""
+        bundle = PolicyManager.load_policy_bundle(search_dir=search_dir)
+        return bundle.recommended
 
-        Creates aa_policy.json with all available constraint fields documented.
-        Administrators edit this file to lock down the settings they need,
-        then set it to read-only via OS file permissions.
 
-        Args:
-            target_dir: Where to write the template. Defaults to APP_ROOT.
-
-        Returns:
-            The Path to the generated template file.
-        """
-        target = (target_dir or APP_ROOT) / PolicyManager.POLICY_FILE_NAME
-
-        template = {
-            "_comment": (
-                "AutoApply Admin Policy — Edit this file then set it to "
-                "read-only via OS file permissions. Fields set to null are "
-                "user-controlled. Non-null values override user settings."
-            ),
-            "policy_version": "1.0.0",
-            "created_by": "IT_Admin",
-
-            # Browser constraints
-            "allowed_browsers": ["firefox", "chrome"],
-            "blocked_tools": ["undetected_chromedriver"],
-
-            # Session limits
-            "max_applications_per_session": 50,
-
-            # Behavior overrides
-            "force_headless": True,
-
-            # Safety & compliance — institutional devices should lock these
-            "force_humanization": True,
-            "force_respect_robots_txt": True,
-            "min_action_delay_seconds": 2.0,
-
-            # Data collection
-            "disable_research_collection": True,
-
-            # Arbitrary config overrides (any key from _RUNTIME_DEFAULTS)
-            "config_overrides": {
-                "log_retention_days": 7,
-            },
-        }
-
-        with open(target, "w", encoding="utf-8") as f:
-            json.dump(template, f, indent=4)
-
-        logger.info("Generated template admin policy at %s", target)
-        return target
+__all__ = (
+    "PolicyManager",
+    "get_active_policy_bundle",
+    "set_active_policy_bundle",
+)

@@ -24,16 +24,15 @@ and applies the necessary Chrome flags — no manual configuration required.
 # Build the image
 docker build -t auto-apply:latest .
 
-# Run once (headless, no GUI)
-docker run --rm \
-  -v "$HOME/.auto_apply:/data" \
-  -e AA_PROFILE_PATH=/data/profile.json \
+# Run once (headless, CLI mode, persistent /data volume)
+docker run --rm -it \
+  -v "$HOME/.auto_apply/data:/data" \
+  -e AA_DATA_DIR=/data \
   auto-apply:latest
 ```
 
-On the first run, AA will create a default profile template in the mounted
-volume. Edit `profile.json` to add your details, then run the container again
-to start a job hunt.
+On the first run, the CLI wizard creates a profile inside `/data/profiles/`.
+Pass `--profile <name>` if you keep multiple profiles in `/data/profiles/`.
 
 ---
 
@@ -101,9 +100,7 @@ services:
     volumes:
       - aa_data:/data
     environment:
-      AA_PROFILE_PATH: /data/profile.json
-      AA_DB_PATH: /data/applications.db
-      AA_LOG_LEVEL: INFO
+      AA_DATA_DIR: /data
     restart: "no"
 
 volumes:
@@ -114,23 +111,23 @@ volumes:
 
 ## Volume Mounts
 
-AA stores all persistent data inside `/data` in the container. Map this to
-a host directory or a named volume to preserve your profile and application
-history across container restarts.
+When `AA_DATA_DIR=/data` is set, AA stores all persistent state inside `/data`
+in the container. Map this to a host directory or a named volume to preserve
+profiles and application history across container restarts.
 
 | Host path (example) | Container path | Purpose |
 | ------------------- | -------------- | ------- |
-| `~/.auto_apply/profile.json` | `/data/profile.json` | User profile (required) |
-| `~/.auto_apply/applications.db` | `/data/applications.db` | Application history (SQLite) |
-| `~/.auto_apply/logs/` | `/data/logs/` | Session audit logs |
-| `~/.auto_apply/screenshots/` | `/data/screenshots/` | Failure screenshots |
-| `~/.auto_apply/checkpoints/` | `/data/checkpoints/` | Crash‑recovery snapshots |
-| `~/.auto_apply/research/` | `/data/research/` | Anonymised research data (opt‑in) |
+| `~/.auto_apply/data/profiles/` | `/data/profiles/` | User profile JSON files |
+| `~/.auto_apply/data/aa_data.db` | `/data/aa_data.db` | Application history & queue (SQLite) |
+| `~/.auto_apply/data/logs/` | `/data/logs/` | Session audit logs (`app.log`) |
+| `~/.auto_apply/data/screenshots/` | `/data/screenshots/` | Failure screenshots |
+| `~/.auto_apply/data/checkpoints/` | `/data/checkpoints/` | Crash-recovery snapshots |
+| `~/.auto_apply/data/research/` | `/data/research/` | Anonymised research data (opt-in) |
 
 !!! tip
-    If you want AA to use a different profile, set `AA_PROFILE_PATH` to the
-    absolute path inside the container — for example,
-    `/data/profiles/john-dev.json`.
+    To select a specific profile inside `/data/profiles/`, pass
+    `--profile john-dev` (or `--profile /data/profiles/john-dev.json`) to the
+    container command.
 
 ---
 
@@ -140,10 +137,9 @@ All environment variables are optional unless noted.
 
 | Variable | Default | Description |
 | -------- | ------- | ----------- |
-| `AA_PROFILE_PATH` | `/data/profile.json` | Absolute path to profile JSON (required on first run) |
-| `AA_DB_PATH` | `/data/applications.db` | SQLite database path |
-| `AA_LOG_LEVEL` | `INFO` | Python logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
-| `CONTAINER` | *(auto‑detected)* | Set to `1` to force container mode if auto‑detection fails (Podman, Kubernetes) |
+| `AA_DATA_DIR` | `/data` (recommended in container) | Root data directory for profiles, SQLite DB, logs, checkpoints, and caches |
+| `AA_RANDOM_SEED` | *(unseeded)* | Optional deterministic seed (equivalent to `--seed N`) |
+| `GPT4ALL_MODELS_DIR` | `/data/cache/gpt4all` | Optional directory for local GPT4All model files |
 
 ---
 
@@ -168,20 +164,13 @@ occurs.
 
 ## How Container Detection Works
 
-`SeleniumProvider._is_in_container()` (and `PlaywrightProvider._is_in_container()`) check three signals in order:
-
-1.  **`/.dockerenv`** — Docker injects this empty file into every container.
-    This is the most reliable single‑file signal.
-2.  **`/proc/1/cgroup`** — under cgroup v1, the hierarchy path for PID 1
-    contains `"docker"`, `"containerd"`, `"kubepods"`, or `"lxc"` when the
-    process is containerised. This covers Kubernetes pods and LXC containers
-    where `/.dockerenv` is absent.
-3.  **`CONTAINER` env var** — explicit opt‑in for Podman and any environment
-    where the file‑system signals are unavailable. Set to `1`, `true`, or
-    `docker`.
-
-No configuration is required for standard Docker; the detection is fully
-automatic.
+`ExecutionContextProbe` detects container environments from kernel/runtime
+evidence (`/.dockerenv`, `/run/.containerenv`, and `/proc/1/cgroup` tokens such
+as `docker`, `containerd`, `kubepods`, `libpod`, or `lxc`) without trusting
+user-settable `CONTAINER` environment variables for trust-tier or policy
+decisions. Note that browser providers today still carry legacy container helper
+checks (`[PARTIAL]`; see [STATUS.md](../STATUS.md) for current container and
+browser-sandbox readiness).
 
 ---
 

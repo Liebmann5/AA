@@ -85,17 +85,16 @@ Controls *how* AA behaves:
 
 - `preferred_browser` – Which browser to use ("chrome", "firefox", "edge", or
   "any").
-- `run_headless` – If `true`, the browser window is hidden. Useful for
-  background operation.
-- `daily_application_limit` – Hard cap on how many applications AA will send
-  in one session.
+- `headless_mode` – If `true`, the browser window is hidden (`false (default)`).
+- `max_applications_per_session` – Cap on applications sent in one session (`25 (default)`).
+- `daily_application_limit` – Cap on applications sent per local calendar day (`50 (default)`).
 - `human_review_checkpoints` – List of moments where AA pauses and asks you
   to approve or skip. Default: `["BEFORE_FORM_SUBMIT", "ON_SUSPICIOUS_REDIRECT"]`.
 
 ### `politeness_settings`
 
-- `respect_robots_txt` – If `true`, AA obeys website rules about what pages
-  bots may visit. We recommend keeping this on.
+- `respect_robots_txt` – `true (default)` (`[PLANNED]` unified `robots.txt`
+  runtime enforcement gate; see [STATUS.md](../STATUS.md)).
 - `default_delay` – How many seconds AA waits between actions (minimum 0.5).
   Higher values make AA look more like a human.
 
@@ -119,14 +118,14 @@ if you store your profile on a shared computer or a USB drive.
 - The password is never stored anywhere. If you lose it, the profile **cannot**
   be recovered. There is no backdoor.
 
-### Setting up encryption
+### Setting up encryption (`[PARTIAL]`)
 
-1. Launch AA with the `--password` flag, or set the `AA_MASTER_PASSWORD`
-   environment variable. AA will prompt you for the password.
-2. AA derives an encryption key from your password using PBKDF2 (480,000
-   iterations) — this makes brute‑force attacks extremely slow.
-3. The next time you open AA, you must provide the same password to unlock
-   your profile.
+1. Run `python -m auto_apply --encrypt-profile` from a terminal. AA prompts
+   interactively for your password (passwords are not passed via CLI flags or
+   environment variables).
+2. AA derives an encryption key from your password using PBKDF2.
+3. See [STATUS.md](../STATUS.md) for current profile-encryption readiness
+   boundaries before relying on encrypted `.vault` files in GUI workflows.
 
 ### Changing or removing encryption
 
@@ -151,10 +150,11 @@ drive into any computer. This is perfect for:
 There are three ways:
 
 1. **Launch argument** – `python -m auto_apply --profile E:\my_profile.json`
-2. **Environment variable** – Set `AA_PROFILE_PATH=E:\my_profile.json` before
-   launching.
-3. **Auto‑detection** – In portable mode, AA scans the drive for any
-   `profile.json` file in its data folder and offers to load it.
+2. **Data directory override** – Set `AA_DATA_DIR=E:\AutoApply\data` (or run
+   with `--portable` from the drive directory) so profiles and session data live
+   under that folder.
+3. **Portable marker** – When a `PORTABLE` marker file sits next to the package
+   root, AA resolves `./data/profiles/` automatically.
 
 When you load an external profile, AA still stores session data (application
 history, logs, screenshots) in its normal data directory *on the computer you

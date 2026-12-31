@@ -32,7 +32,7 @@ class EnvOptionRequest:
 
 
 # Pre-resolver bootstrap or installer/path variables evaluated before session
-# option resolution (path roots, install archives, or local test fixtures).
+# option resolution (path roots, install archives, or local research salt).
 BOOTSTRAP_PRE_RESOLVER_ENV_VARS: frozenset[str] = frozenset(
     {
         "AA_ARCHIVE_ASSET",
@@ -41,7 +41,6 @@ BOOTSTRAP_PRE_RESOLVER_ENV_VARS: frozenset[str] = frozenset(
         "AA_GECKO_PROFILE_ROOT",
         "AA_INSTALL_ROOT",
         "AA_MANAGED_ROOT",
-        "AA_NO_CREATE_DIRS",
         "AA_RELEASE_REPO",
         "AA_RESEARCH_SALT",
         "AA_TEMP_DIR",
@@ -59,6 +58,8 @@ REGISTERED_ENV_VARS: Mapping[str, str] = MappingProxyType(
         "AA_FIREFOX_BINARY_PATH": "browser.custom_firefox_binary_path",
         "AA_RANDOM_SEED": "session.random_seed",
         "AA_SCREEN_READER": "accessibility.screen_reader_mode",
+        "AUDIT_DISCOVERY": "developer.audit_discovery",
+        "GPT4ALL_MODELS_DIR": "gpt4all.models_dir",
     }
 )
 
@@ -78,7 +79,7 @@ def _parse_bool_str(raw: str) -> bool | None:
 def extract_env_option_requests(
     environ: Mapping[str, str],
 ) -> tuple[EnvOptionRequest, ...]:
-    """Extract active registered AA_* environment requests from a mapping."""
+    """Extract active registered environment requests from a mapping."""
     requests: list[EnvOptionRequest] = []
     for env_var, option_key in REGISTERED_ENV_VARS.items():
         raw = environ.get(env_var)
@@ -87,7 +88,7 @@ def extract_env_option_requests(
         stripped = raw.strip()
         parsed: Any = stripped
         is_a11y = env_var == "AA_SCREEN_READER"
-        if env_var in {"AA_ALLOW_SYNCED_PROFILE", "AA_SCREEN_READER"}:
+        if env_var in {"AA_ALLOW_SYNCED_PROFILE", "AA_SCREEN_READER", "AUDIT_DISCOVERY"}:
             b = _parse_bool_str(stripped)
             if b is None:
                 continue
@@ -159,11 +160,27 @@ def extract_cli_option_requests(argv: Sequence[str]) -> tuple[CLIOptionRequest, 
                     value=True,
                 )
             )
+        elif tok == "--portable":
+            requests.append(
+                CLIOptionRequest(
+                    flag="--portable",
+                    option_key="policy.allow_environment_overrides",
+                    value=True,
+                )
+            )
         elif tok == "--research":
             requests.append(
                 CLIOptionRequest(
                     flag="--research",
                     option_key="enable_research_collection",
+                    value=True,
+                )
+            )
+        elif tok == "--audit-discovery":
+            requests.append(
+                CLIOptionRequest(
+                    flag="--audit-discovery",
+                    option_key="developer.audit_discovery",
                     value=True,
                 )
             )

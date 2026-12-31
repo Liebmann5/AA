@@ -50,7 +50,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, cast
 
-from auto_apply.domain.config import USER_DATA_DIR
+import auto_apply.domain.config as _domain_config
 from auto_apply.domain.models.math_dom import DOMNode
 from auto_apply.domain.ports.browser_port import BrowserInterface, ElementInterface
 from auto_apply.domain.ports.interaction_primitives_port import PageActionPrimitives
@@ -62,8 +62,18 @@ logger = logging.getLogger(__name__)
 # priority regardless of its original YAML ordering.
 _PROVEN_THRESHOLD: int = 3
 
-# File where confidence data is persisted across sessions.
-_CONFIDENCE_FILE: Path = USER_DATA_DIR / "selector_confidence.json"
+
+def _default_confidence_file() -> Path:
+    override = globals().get("_CONFIDENCE_FILE")
+    if isinstance(override, Path):
+        return override
+    return _domain_config.USER_DATA_DIR / "selector_confidence.json"
+
+
+def __getattr__(name: str) -> Any:
+    if name == "_CONFIDENCE_FILE":
+        return _default_confidence_file()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class _UseDefaultFileType:
@@ -118,7 +128,7 @@ class SelectorConfidenceTracker:
     ) -> None:
         self._file_path: Path | None
         if file_path is _USE_DEFAULT_FILE:
-            self._file_path = _CONFIDENCE_FILE
+            self._file_path = _default_confidence_file()
         else:
             # None means "ephemeral, in-memory only" — anything else is an
             # explicit path to persist to. The sentinel is excluded by the

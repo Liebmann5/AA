@@ -21,8 +21,8 @@ with a clear error message before any session starts.
 | Portable (USB) | `<drive>:/data/profiles/yourname_profile.json` |
 | Encrypted | Same location but with `.vault` extension |
 
-To use a profile from a different location, set `AA_PROFILE_PATH` or use the
-`--profile` CLI flag:
+To use a profile from a different location, pass the `--profile` CLI flag (or
+set `AA_DATA_DIR` to relocate the entire data folder):
 
 ```bash
 python -m auto_apply --profile /path/to/my-profile.json
@@ -282,21 +282,17 @@ of which computer you plug into.
 
 ---
 
-## Encrypting Your Profile
-
-AA can encrypt your profile with AES-256. The plaintext JSON is replaced
-with a `.vault` file that requires a password to open.
+## Encrypting Your Profile (`[PARTIAL]`)
 
 ```bash
-# Encrypt an existing profile
+# Interactive terminal prompt for master password
 python -m auto_apply --encrypt-profile
-
-# Or set a password in the environment to skip the prompt
-export AA_VAULT_PASSWORD="your-secure-password"
 ```
 
-If you lose your password, the profile **cannot** be recovered. There is
-no backdoor. Store your password securely.
+AutoApply prompts for the password interactively on the terminal rather than
+reading passwords from CLI flags or environment variables. See
+[STATUS.md](../STATUS.md) for current profile-encryption readiness boundaries. If
+you lose your password, an encrypted profile **cannot** be recovered.
 
 ---
 

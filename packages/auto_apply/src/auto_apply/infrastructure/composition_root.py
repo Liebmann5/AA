@@ -21,32 +21,21 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+import auto_apply.domain.config as _domain_config
 from auto_apply.domain.presentation.i18n import configure_locale
 from auto_apply.application.services.mathematical_web_analyzer import MathematicalWebAnalyzer
 from auto_apply.domain.config import (
-    DB_PATH,
-    FOOTPRINT_LEDGER_PATH,
-    INSTANCES_DIR,
     IS_FROZEN,
-    JOURNALS_DIR,
-    PAGE_COPIES_DIR,
-    PROVENANCE_KEY_PATH,
-    REPORTS_DIR,
-    RESEARCH_DB_PATH,
-    RESEARCH_SALT_PATH,
-    USER_DATA_DIR,
     ensure_data_dirs,
     get_install_root,
     get_run_mode,
 )
 from auto_apply.domain.exceptions import BrowserSetupError
+from auto_apply.domain.models.policy import AdminPolicy
 from auto_apply.domain.models.timing import BehaviorParameters
 from auto_apply.domain.ports.browser_port import BrowserInterface
 from auto_apply.domain.ports.navigation_port import InterruptionHandlerPort, NullInterruptionHandler
-from auto_apply.infrastructure.registry import (
-    CapabilitiesRegistry,
-    _GEO_DB_PATH,
-)
+from auto_apply.infrastructure.registry import CapabilitiesRegistry
 from auto_apply.infrastructure.browser_cascade import BrowserCascade
 from auto_apply.infrastructure.driver_registry import DriverRegistry
 from auto_apply.infrastructure.browser_lease_manager import BrowserLeaseManager
@@ -315,8 +304,9 @@ def _warn_if_legacy_research_db() -> None:
     last rows. The path is derived from RESEARCH_DB_PATH's parts so the
     filename literal stays spelled in exactly one src file (domain/config).
     """
-    legacy = RESEARCH_DB_PATH.parent.parent / RESEARCH_DB_PATH.name
-    if legacy == RESEARCH_DB_PATH or not legacy.exists():
+    res_db = _cfg_path("RESEARCH_DB_PATH")
+    legacy = res_db.parent.parent / res_db.name
+    if legacy == res_db or not legacy.exists():
         return
     logger.warning(
         "Legacy research database found at %s — it is no longer read or "
@@ -324,7 +314,7 @@ def _warn_if_legacy_research_db() -> None:
         "the old file; move it yourself if you want the rows, delete it if "
         "not.",
         legacy,
-        RESEARCH_DB_PATH,
+        res_db,
     )
 
 
@@ -380,23 +370,30 @@ def build_research_consent(
     # Wire the ONE salt-file seam (V1): the domain resolves through this
     # reader; the manager provisions through this callable. Both point at
     # the secondary adapter where the salt lives, beside the key.
-    configure_salt_file_reader(lambda: read_research_salt(RESEARCH_SALT_PATH))
+    configure_salt_file_reader(
+        lambda: read_research_salt(_cfg_path("RESEARCH_SALT_PATH"))
+    )
 
+    RESEARCH_DB_PATH = _cfg_path("RESEARCH_DB_PATH")
     repo = SqliteConsentRepository(
-        consent_db_path=USER_DATA_DIR / "research_consent.db",
+        consent_db_path=_cfg_path("USER_DATA_DIR") / "research_consent.db",
         research_db_path=RESEARCH_DB_PATH,
-        provenance_key_path=PROVENANCE_KEY_PATH,
-        page_copies_dir=PAGE_COPIES_DIR,
-        research_salt_path=RESEARCH_SALT_PATH,
+        provenance_key_path=_cfg_path("PROVENANCE_KEY_PATH"),
+        page_copies_dir=_cfg_path("PAGE_COPIES_DIR"),
+        research_salt_path=_cfg_path("RESEARCH_SALT_PATH"),
+    )
+    admin_prohibited = (
+        policy is not None
+        and getattr(policy, "is_mandatory", True) is True
+        and getattr(policy, "disable_research_collection", None) is True
     )
     return ResearchConsentManager(
         repo,
         is_offered=is_offered,
-        # `is True`, deliberately: the policy field is tri-state and only an
-        # explicit True prohibits. It also keeps MagicMock-built registries
-        # (tests) from reading as prohibitions.
-        admin_prohibited=getattr(policy, "disable_research_collection", None) is True,
-        provision_salt=lambda: provision_research_salt(RESEARCH_SALT_PATH),
+        admin_prohibited=admin_prohibited,
+        provision_salt=lambda: provision_research_salt(
+            _cfg_path("RESEARCH_SALT_PATH")
+        ),
     )
 
 
@@ -454,7 +451,7 @@ def build_page_copier(
 
     keep_days = _positive_int_setting(registry, "page_copy_keep_days")
     max_mb = _positive_int_setting(registry, "page_copy_max_mb")
-    store = WarcPageStore(PAGE_COPIES_DIR, max_bytes=max_mb * 1024 * 1024)
+    store = WarcPageStore(_cfg_path("PAGE_COPIES_DIR"), max_bytes=max_mb * 1024 * 1024)
     try:
         expired = store.expire(date.today(), keep_days)
         if expired:
@@ -524,9 +521,9 @@ def export_research_bundle(fmt: str = "csv", export_root: Path | None = None) ->
             f"Unsupported format {fmt!r}. Accepted values: csv, ndjson, parquet"
         )
     exporter = ResearchExporter(
-        db_path=RESEARCH_DB_PATH,
-        export_root=export_root or REPORTS_DIR,
-        provenance_key_path=PROVENANCE_KEY_PATH,
+        db_path=_cfg_path("RESEARCH_DB_PATH"),
+        export_root=export_root or _cfg_path("REPORTS_DIR"),
+        provenance_key_path=_cfg_path("PROVENANCE_KEY_PATH"),
     )
     return exporter.export(formats[fmt])
 
@@ -543,7 +540,7 @@ def research_public_key_fingerprint() -> str | None:
         read_public_key_fingerprint,
     )
 
-    return read_public_key_fingerprint(PROVENANCE_KEY_PATH)
+    return read_public_key_fingerprint(_cfg_path("PROVENANCE_KEY_PATH"))
 
 
 def verify_research_bundle(bundle_dir: Path) -> "VerifyResult":
@@ -594,7 +591,9 @@ def run_replay(corpus_dir: Path, out_dir: Path | None = None) -> "ReplayReport":
         aa_version = "unknown"
 
     def sink_for(corpus_digest: str) -> ReplayArtifactDir:
-        return ReplayArtifactDir(out_dir or REPORTS_DIR / f"replay_{corpus_digest[:12]}")
+        return ReplayArtifactDir(
+            out_dir or _cfg_path("REPORTS_DIR") / f"replay_{corpus_digest[:12]}"
+        )
 
     return ReplayService(
         WarcReplayCorpus(corpus_dir),
@@ -647,7 +646,8 @@ def build_submit_journal(profile_name: str, effective_config: Any) -> "SubmitInt
         if isinstance(policy_cfg, dict)
         else True
     )
-    synced = detect_sync_root(JOURNALS_DIR)
+    journals_dir = _cfg_path("JOURNALS_DIR")
+    synced = detect_sync_root(journals_dir)
     refusal = None
     if synced:
         if synced_override(storage, allow_env_overrides=allow_env):
@@ -664,9 +664,9 @@ def build_submit_journal(profile_name: str, effective_config: Any) -> "SubmitInt
                 "AA_ALLOW_SYNCED_PROFILE=1 allows it).", synced,
             )
     return SubmitIntentJournal(
-        JOURNALS_DIR / f"{slug}.journal",
+        journals_dir / f"{slug}.journal",
         str(profile_name or ""),
-        ProfileLock(JOURNALS_DIR / f"{slug}.lock"),
+        ProfileLock(journals_dir / f"{slug}.lock"),
         synced_root=refusal,
     )
 
@@ -841,6 +841,13 @@ def build_orchestrator(  # noqa: PLR0914
         DiscoveryMathAuditor,
     )
 
+    _dev_cfg = _effective_config.get("developer")
+    _audit_disc = (
+        bool(_dev_cfg.get("audit_discovery", False))
+        if isinstance(_dev_cfg, dict)
+        else False
+    )
+    DiscoveryMathAuditor.configure(enabled=_audit_disc)
     _extraction_observer = DiscoveryMathAuditor()
 
     # ── Build the mathematical perception adapter (only when a live browser exists) ──
@@ -868,7 +875,7 @@ def build_orchestrator(  # noqa: PLR0914
 
     db_manager = DatabaseManager()
     job_repo = JobRepository(db_manager)
-    geo_db = GeoDatabaseRepository(_GEO_DB_PATH)
+    geo_db = GeoDatabaseRepository(_cfg_path("_GEO_DB_PATH"))
 
     # ── 2. Domain filters — injected with their port dependencies ─────────────
     from auto_apply.domain.vetting.logic_filters import (  # noqa: PLC0415
@@ -933,7 +940,18 @@ def build_orchestrator(  # noqa: PLR0914
     # ── 2b. NLP text matching — one shared instance across all workflows ───────
     from auto_apply.application.services.text_matching import TextMatcher  # noqa: PLC0415
 
-    text_matcher = TextMatcher(prefer_small=registry.is_low_resource_environment())
+    _active_policy = registry.get_admin_policy()
+    if _active_policy is not None and _active_policy.is_tool_blocked("spacy"):
+        from auto_apply.adapters.secondary.nlp.spacy_nlp_adapter import (  # noqa: PLC0415
+            RuleBasedNLPAdapter,
+        )
+
+        text_matcher = TextMatcher(
+            prefer_small=registry.is_low_resource_environment(),
+            nlp_engine=RuleBasedNLPAdapter(),
+        )
+    else:
+        text_matcher = TextMatcher(prefer_small=registry.is_low_resource_environment())
     _search_prefs = getattr(profile, "search_preferences", None)
     _profile_skills = getattr(_search_prefs, "skills", []) or []
     if _profile_skills:
@@ -947,7 +965,6 @@ def build_orchestrator(  # noqa: PLR0914
     from auto_apply.domain.models.effective_config import EffectiveConfig  # noqa: PLC0415
 
     _filter_config = registry.get_all_effective_config()
-    _active_policy = registry.get_admin_policy()
     _gpt4all_blocked = (
         _active_policy is not None and _active_policy.is_tool_blocked("gpt4all")
     )
@@ -955,11 +972,17 @@ def build_orchestrator(  # noqa: PLR0914
         gpt4all_adapter = None
     else:
         _gpt_settings = EffectiveConfig.from_mapping(_filter_config).gpt4all
+        _gpt_model_dir = (
+            Path(_gpt_settings.models_dir)
+            if _gpt_settings.models_dir.strip()
+            else _cfg_path("GPT4ALL_MODELS_DIR")
+        )
         gpt4all_adapter = GPT4AllAdapter(
             model_name=_gpt_settings.model,
             max_tokens=_gpt_settings.max_tokens,
             temp=_gpt_settings.temperature,
             device=_gpt_settings.device,
+            model_path=str(_gpt_model_dir),
         )
 
     # ── 2d. NLP-powered vetting filters (ordered cheapest→most expensive) ──────
@@ -1236,10 +1259,11 @@ def build_orchestrator(  # noqa: PLR0914
             from auto_apply.adapters.secondary.research.signal_aggregator import (  # noqa: PLC0415
                 ResearchSignalAggregator,
             )
+            RESEARCH_DB_PATH = _cfg_path("RESEARCH_DB_PATH")
             _aggregator = ResearchSignalAggregator(
                 db_path=RESEARCH_DB_PATH,
                 consent_version=consent_service.consent_version,
-                provenance_key_path=PROVENANCE_KEY_PATH,
+                provenance_key_path=_cfg_path("PROVENANCE_KEY_PATH"),
             )
             _aggregator.start()
             # Registered BEFORE any workflow can observe: this registration is
@@ -1383,7 +1407,7 @@ def build_orchestrator(  # noqa: PLR0914
             )
 
             _baseline_repo = HarvestBaselineRepository(
-                USER_DATA_DIR / "harvest_baselines.db"
+                _cfg_path("USER_DATA_DIR") / "harvest_baselines.db"
             )
             _degradation_detector = SilentDegradationDetector(
                 baseline_store=_baseline_repo,
@@ -1518,7 +1542,7 @@ def build_orchestrator(  # noqa: PLR0914
             PageFeedbackService,
         )
 
-        _feedback_db_path = USER_DATA_DIR / "page_feedback.db"
+        _feedback_db_path = _cfg_path("USER_DATA_DIR") / "page_feedback.db"
         page_feedback_repo = PageFeedbackRepository(_feedback_db_path)
         page_feedback_service = PageFeedbackService(page_feedback_repo)
         logger.info("build_orchestrator: page feedback service initialized")
@@ -2210,7 +2234,7 @@ def build_session_controller(
     # is re-checked on read, PID-reuse included.
     from auto_apply.application.services.instance_registry import InstanceRegistry  # noqa: PLC0415
 
-    instances = InstanceRegistry(INSTANCES_DIR)
+    instances = InstanceRegistry(_cfg_path("INSTANCES_DIR"))
     instances.register()
 
     # 6. Last-resort release net — see _register_exit_shutdown. Covers exits
@@ -2256,9 +2280,9 @@ def build_session(master_password: str | None = None):
         FootprintLedger,
     )
 
-    FootprintLedger(FOOTPRINT_LEDGER_PATH).record_roots(
+    FootprintLedger(_cfg_path("FOOTPRINT_LEDGER_PATH")).record_roots(
         run_mode=get_run_mode(),
-        data_root=USER_DATA_DIR,
+        data_root=_cfg_path("USER_DATA_DIR"),
         install_root=get_install_root(),
     )
     return ProfileRepository(master_password=master_password)
@@ -2326,6 +2350,18 @@ class ConcreteAppServices:
         """Build or re-open the profile repository with an optional master password."""
         self._profile_repo = build_session(master_password=master_password)
         return self._profile_repo
+
+    def get_recommended_policy(self) -> "AdminPolicy | None":
+        """Return the active recommended-tier policy suggestions, if any."""
+        from auto_apply.adapters.secondary.persistence.policy_manager import (  # noqa: PLC0415
+            get_active_policy_bundle,
+        )
+
+        bundle = get_active_policy_bundle()
+        if bundle is not None:
+            return bundle.recommended
+        repo_rec = getattr(self._profile_repo, "_recommended_policy", None)
+        return repo_rec if isinstance(repo_rec, AdminPolicy) else None
 
     def build_registry(self, profile: "UserProfile") -> "RegistryPort":
         """Build the capabilities and policy registry for *profile*."""
@@ -2434,18 +2470,19 @@ class ConcreteAppServices:
             export_bundle=_export_bundle,
             verify_bundle=verify_research_bundle,
         )
-        if USER_DATA_DIR != cfg.USER_DATA_DIR:
-            env.data_root = USER_DATA_DIR
-            env.ledger_path = USER_DATA_DIR / "footprint_ledger.jsonl"
-            env.instances_dir = USER_DATA_DIR / "instances"
-            env.research_dir = USER_DATA_DIR / "research"
-            env.research_db = USER_DATA_DIR / "research" / cfg.RESEARCH_DB_PATH.name
-            env.consent_db = USER_DATA_DIR / "research_consent.db"
-            env.provenance_key = USER_DATA_DIR / "provenance_key.pem"
-            env.research_salt = USER_DATA_DIR / "research_salt.txt"
-            env.page_copies_dir = USER_DATA_DIR / "research" / "page_copies"
-            env.hold_path = USER_DATA_DIR / "research_retention.json"
-            env.browser_profile_dir = USER_DATA_DIR / "cache" / "chromium_profile"
+        active_user_data = _cfg_path("USER_DATA_DIR")
+        if active_user_data != cfg.USER_DATA_DIR:
+            env.data_root = active_user_data
+            env.ledger_path = active_user_data / "footprint_ledger.jsonl"
+            env.instances_dir = active_user_data / "instances"
+            env.research_dir = active_user_data / "research"
+            env.research_db = active_user_data / "research" / cfg.RESEARCH_DB_PATH.name
+            env.consent_db = active_user_data / "research_consent.db"
+            env.provenance_key = active_user_data / "provenance_key.pem"
+            env.research_salt = active_user_data / "research_salt.txt"
+            env.page_copies_dir = active_user_data / "research" / "page_copies"
+            env.hold_path = active_user_data / "research_retention.json"
+            env.browser_profile_dir = active_user_data / "cache" / "chromium_profile"
         return UninstallEngine(env)
 
 
@@ -2454,3 +2491,36 @@ def build_app_services(
 ) -> "AppServices":
     """Construct the top-level `AppServices` facade for CLI and GUI entry points."""
     return ConcreteAppServices(profile_repo=profile_repo)
+
+
+_COMPOSITION_DYNAMIC_PATHS: frozenset[str] = frozenset(
+    {
+        "DB_PATH",
+        "FOOTPRINT_LEDGER_PATH",
+        "GPT4ALL_MODELS_DIR",
+        "INSTANCES_DIR",
+        "JOURNALS_DIR",
+        "PAGE_COPIES_DIR",
+        "PROVENANCE_KEY_PATH",
+        "REPORTS_DIR",
+        "RESEARCH_DB_PATH",
+        "RESEARCH_SALT_PATH",
+        "USER_DATA_DIR",
+        "_GEO_DB_PATH",
+    }
+)
+
+
+def _cfg_path(name: str) -> Path:
+    override = globals().get(name)
+    if isinstance(override, Path):
+        return override
+    if name == "_GEO_DB_PATH":
+        return _cfg_path("DB_PATH").parent / "geo" / "cities.db"
+    return getattr(_domain_config, name)
+
+
+def __getattr__(name: str) -> Any:
+    if name in _COMPOSITION_DYNAMIC_PATHS:
+        return _cfg_path(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

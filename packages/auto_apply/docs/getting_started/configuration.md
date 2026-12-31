@@ -1,63 +1,71 @@
 ---
 title: "Configuration"
-status: needs-review
-last_verified: 2026-09-27
-verified_against: "bulk provenance stamp 2026-09-27; content not individually re-verified against code"
+status: reviewed
+last_verified: 2026-12-25
+verified_against: "domain/config.py, domain/options/catalog.py, domain/options/requests.py, infrastructure/policy_resolver.py"
 audience: users
 ---
 
 # Configuration
 
-AutoApply is ready to run with zero configuration — the Setup Wizard creates
-everything you need. This guide covers the details: where your profile lives,
-what every field means, how to use environment variables for portable mode,
-and how to lock down AA for shared machines.
+AutoApply runs out of the box with zero manual configuration — the Setup Wizard
+creates your profile on first launch, and every option in `OPTION_CATALOG`
+defaults to its safest setting (labelled `(default)`). This guide explains how
+configuration layers combine, where profiles and data live, which environment
+variables exist, and how institutional policies work.
 
 ---
 
-## Configuration sources
+## Configuration precedence
 
-AA reads settings from three places, in order of priority (highest first):
+AutoApply resolves settings in strict priority order (highest first):
 
 | Priority | Source | Purpose |
 | -------- | ------ | ------- |
-| 1 | **Environment variables** | Runtime overrides, portable‑mode paths, debugging |
-| 2 | **Admin policy** (`aa_policy.json`) | Locks down features on shared/library computers |
-| 3 | **User profile** (`<name>.json`) | Your personal info, search preferences, app behaviour |
+| 1 | **Low-resource hardware safety caps** | Protects low-RAM / low-CPU machines from heavy concurrency |
+| 2 | **Mandatory OS policy** (`HKLM` / `Managed Preferences` / `/Library/Application Support` / `/etc`, or admin-only `aa_policy.json`) | Enforces device-wide locks on shared or institutional computers |
+| 3 | **Explicit CLI flags** (`--platforms`, `--seed`, `--debug`, `--portable`) | Per-run overrides; conflicts with mandatory locks exit `78` |
+| 4 | **Environment variables** (`AA_*`, `GPT4ALL_MODELS_DIR`, `AUDIT_DISCOVERY`) | Runtime overrides when `policy.allow_environment_overrides` is `true` |
+| 5 | **User profile** (`<data_dir>/profiles/<name>.json`) | Your personal details, search preferences, and app settings |
+| 6 | **Recommended policy** (`ProgramData` or user-writable `aa_policy.json`) | Editable organisation suggestions that seed new profiles without locking |
+| 7 | **Catalog defaults** (`OPTION_CATALOG` / `runtime_defaults.yaml`) | Safest baseline values, always shown with `(default)` |
 
-The final value for any setting is the first non‑empty one found, checking
-top to bottom. This means an admin can force a headless browser, a user can
-override the default delay, and a portable‑mode user can redirect caches via
-environment variables — all without editing code.
+Run `python -m auto_apply --check-config` to print the resolved data directory,
+log file path, and capability summary, or `python -m auto_apply --check-policy`
+to inspect active trust tier and policy stores offline.
 
 ---
 
 ## User profile
 
-Your profile is a JSON file stored in the AA data directory. It contains
-everything AA needs to apply for jobs on your behalf.
+Your profile is a JSON file stored in the `profiles/` subfolder of AutoApply's
+resolved data directory.
 
-### Profile location
+### Data and profile locations
 
-| Platform | Default path |
-| -------- | ------------ |
-| Windows  | `%USERPROFILE%\.auto_apply\profiles\<name>.json` |
-| macOS    | `~/.auto_apply/profiles/<name>.json` |
-| Linux    | `~/.auto_apply/profiles/<name>.json` |
-| **USB portable** | `<drive>:\AutoApply\data\profiles\<name>.json` |
+| Run mode | Default profile folder |
+| -------- | ---------------------- |
+| Managed install (`install.ps1` / `install.sh`) | `~/.auto_apply/data/profiles/<name>.json` |
+| Source checkout (`packages/auto_apply`) | `packages/auto_apply/dev_data/profiles/<name>.json` |
+| Portable mode (`--portable` or `PORTABLE` marker) | `./data/profiles/<name>.json` |
 
-To change the path, set the environment variable `AA_PROFILE_PATH` to an
-absolute path before launching.
+To select a specific profile by name or file path for a run, pass `--profile`:
 
-### First‑run wizard
+```bash
+python -m auto_apply --profile john-dev
+python -m auto_apply --profile /path/to/my_profile.json
+```
+
+To relocate the entire AutoApply data directory (profiles, SQLite databases,
+logs, reports, checkpoints, and browser caches), set `AA_DATA_DIR` before
+launching.
+
+### First-run wizard
 
 The first time you launch AA, the Setup Wizard creates your profile
-automatically. You can also create profiles manually by copying the
-template from `resources/templates/default_profile.json` and editing it.
+automatically.
 
-### Profile structure
-
-A minimal profile looks like this:
+### Minimal profile structure
 
 ```json
 {
@@ -66,13 +74,13 @@ A minimal profile looks like this:
     "first_name": "John",
     "last_name": "Doe",
     "email": "john@example.com",
-    "phone_number": "555-1234",
+    "phone_number": "555-0123",
     "street_address": "123 Main St",
     "city": "Portland",
     "state": "OR",
     "zip_code": "97201",
     "country": "United States",
-    "resume_path": "/home/john/resume.pdf",
+    "resume_path": "resume.pdf",
     "cover_letter": null
   },
   "links": {
@@ -98,128 +106,97 @@ A minimal profile looks like this:
 
 | Section | Field | Purpose |
 | ------- | ----- | ------- |
-| `personal_info` | `resume_path` | Absolute path to your resume (PDF, DOCX, or TXT) |
-| `personal_info` | `cover_letter` | Path to a cover letter file, or a raw text string |
-| `work_experience` | `description` | Used by the AI/NLP tier to answer open‑ended questions |
-| `search_preferences` | `desired_job_titles` | Titles you want — AA searches and matches against these |
-| `search_preferences` | `skills` | Your skills for matching against job requirements |
-| `search_preferences` | `max_commute_miles` | Maximum one‑way commute (set to `null` for no limit) |
-| `app_config` | `preferred_browser` | `"chrome"`, `"firefox"`, `"edge"`, `"any"` |
-| `app_config` | `run_headless` | `true` to hide the browser window |
-| `app_config` | `daily_application_limit` | Hard cap on applications per session |
-| `app_config` | `search_platforms` | Hiring platforms AA may target with automated site-restricted search. `null` (or absent) inherits the app-wide default; `[]` disables targeting for this profile |
-| `politeness_settings` | `respect_robots_txt` | `true` to obey `robots.txt` (recommended) |
-| `politeness_settings` | `default_delay` | Seconds between browser actions (min 0.5) |
+| `personal_info` | `resume_path` | Path to your resume (PDF, DOCX, or TXT; relative paths resolve portably) |
+| `personal_info` | `cover_letter` | Path to a cover letter file, or raw cover-letter text |
+| `work_experience` | `description` | Used by matching and optional local LLM tiers to answer open-ended questions |
+| `search_preferences` | `desired_job_titles` | Job titles AA searches for and vets against |
+| `search_preferences` | `skills` | Skills compared against posting requirements |
+| `search_preferences` | `max_commute_miles` | Maximum one-way commute (`null` means no limit) |
+| `app_config` | `preferred_browser` | `"chrome"`, `"firefox"`, `"edge"`, or `"any"` |
+| `app_config` | `headless_mode` | `false (default)` shows the live browser window; `true` hides it |
+| `app_config` | `max_applications_per_session` | Ceiling on applications per session (`25 (default)`; `0` blocks all submissions) |
+| `app_config` | `daily_application_limit` | Ceiling on applications per local calendar day (`50 (default)`; `0` blocks all submissions) |
+| `app_config` | `search_platforms` | Hiring platforms targeted by automated site-restricted search (`null` inherits; `[]` disables) |
+| `politeness_settings` | `respect_robots_txt` | `true (default)` (`[PLANNED]` runtime `robots.txt` enforcement gate; see [STATUS.md](../STATUS.md)) |
 
-The full profile schema is documented in the
-[API Reference](../api_reference/index.md) (auto‑generated from Pydantic models).
+### Profile encryption (`[PARTIAL]`)
 
-### Encryption
+`python -m auto_apply --encrypt-profile` prompts interactively for a password on
+the terminal (passwords are not accepted via CLI flags or environment variables,
+which would expose them in shell history and process listings). See
+[STATUS.md](../STATUS.md) for current readiness boundaries before relying on
+profile encryption in production.
 
-AA can encrypt your profile with AES‑256 using a master password. To enable:
+### External profiles and USB drives (`[PARTIAL]`)
 
-1. Launch AA with `--password` or set the `AA_MASTER_PASSWORD` environment
-   variable.
-2. AA will prompt for the password on startup (or read it from the variable).
-3. All profile data is encrypted at rest.
-
-If you lose your password, the profile cannot be recovered — there is no
-backdoor. Store the password securely.
-
-### External profiles (USB drives)
-
-You can store your profile on a removable drive and load it on any machine:
-
-1. Place your profile JSON on the drive (e.g. `E:\my_profile.json`).
-2. Launch AA with `AA_PROFILE_PATH=E:\my_profile.json`.
-3. AA reads the profile from the drive and stores session data locally (or on
-   the same drive in portable mode).
-
-This is ideal for users who want to keep their personal data entirely on a
-USB stick, even when running AA on a shared computer.
+You can load a profile JSON directly from a removable drive with
+`python -m auto_apply --profile <path-to-profile.json>`, or run with
+`--portable` / `AA_DATA_DIR` pointing to a folder on the drive so profiles,
+databases, logs, and AA caches use that data directory. See
+[STATUS.md](../STATUS.md) for current USB host-trace containment boundaries.
 
 ---
 
-## Environment variables
+## Registered environment variables
 
-All environment variables are optional. They allow you to override paths,
-enable portable mode, and tweak behaviour without editing code.
-
-### General
+All environment overrides are optional and are honoured when
+`policy.allow_environment_overrides` is `true` (`True (default)` on personal and
+portable runs; `False (default)` on `OS_ENFORCED` system installs):
 
 | Variable | Default | Description |
 | -------- | ------- | ----------- |
-| `AA_PROFILE_PATH` | `~/.auto_apply/profiles/<name>.json` | Path to a specific profile JSON |
-| `AA_DB_PATH` | `~/.auto_apply/applications.db` | Path to the application history database |
-| `AA_LOG_LEVEL` | `INFO` | One of `DEBUG`, `INFO`, `WARNING`, `ERROR` |
-| `AA_LOG_DIR` | `~/.auto_apply/logs/` | Directory for log files |
-| `AA_MASTER_PASSWORD` | *(none)* | Master password for profile encryption (use with caution — visible in process lists) |
+| `AA_DATA_DIR` | Mode-dependent (`~/.auto_apply/data`, `dev_data`, or `./data`) | Root directory for profiles, databases, logs, checkpoints, reports, and caches |
+| `AA_MANAGED_ROOT` | *(set by managed launcher)* | Managed installation root directory |
+| `AA_RANDOM_SEED` | *(unseeded)* | Deterministic random seed (equivalent to `--seed N`) |
+| `AA_BROWSER_PROFILE_DIR` | `<AA_DATA_DIR>/cache/chromium_profile` | Chromium browser profile directory |
+| `AA_GECKO_PROFILE_ROOT` | `<AA_DATA_DIR>/cache/gecko_profile_root` | Firefox/Gecko temporary profile parent directory |
+| `AA_TEMP_DIR` | `<AA_DATA_DIR>/tmp` | AutoApply temporary directory |
+| `AA_BROWSER_BINARY_PATH` | *(auto-detected)* | Explicit Chromium/Chrome binary path (gated by `allow_custom_browser_binaries`) |
+| `AA_FIREFOX_BINARY_PATH` | *(auto-detected)* | Explicit Firefox binary path (gated by `allow_custom_browser_binaries`) |
+| `AA_CHROMEDRIVER_PATH` | *(auto-detected)* | Explicit ChromeDriver binary path (gated by `allow_custom_browser_binaries`) |
+| `AA_ALLOW_SYNCED_PROFILE` | `false` | Opt in (`1`/`true`/`yes`) to allow submissions from a cloud-synced data directory |
+| `AA_SCREEN_READER` | `false` | Accessibility hint (`1`/`true`/`yes`) enabling linear screen-reader CLI output |
+| `GPT4ALL_MODELS_DIR` | `<AA_DATA_DIR>/cache/gpt4all` | Directory for local GPT4All model files |
+| `AUDIT_DISCOVERY` | `false` | Write per-query discovery math audit JSONL files (`1`/`true`/`yes`) |
 
-### Portable mode (cache redirection)
+### Third-party cache variables for portable launcher scripts
 
-When running AA from a USB drive, you must ensure that all caches and
-temporary files stay on the drive. Set these variables **before** launching
-AA, or add them to a `launch.bat` script on the drive:
-
-| Variable | What it controls |
-| -------- | ---------------- |
-| `HF_HOME` | Hugging Face model cache (SpaCy pipelines, future models) |
-| `GPT4ALL_CACHE` | GPT4All model downloads |
-| `PLAYWRIGHT_BROWSERS_PATH` | Playwright's bundled browser binaries |
-| `SPACY_DATA` | SpaCy language model data |
-| `TORCH_HOME` | PyTorch model cache |
-| `USER_DATA_DIR` | Chromium user profile directory (Selenium) |
-| `TEMP` / `TMP` | Temporary files (overrides system temp) |
-
-**Example `launch.bat` for a portable USB setup:**
+When bundling third-party optional libraries on a USB drive, launchers can also
+redirect external library caches onto the drive:
 
 ```batch
 @echo off
-set AA_PROFILE_PATH=%~dp0data\profiles\default.json
-set AA_DB_PATH=%~dp0data\applications.db
-set HF_HOME=%~dp0data\cache\huggingface
-set GPT4ALL_CACHE=%~dp0data\cache\gpt4all
-set PLAYWRIGHT_BROWSERS_PATH=%~dp0data\bin\pw-browsers
-set SPACY_DATA=%~dp0data\cache\spacy
-set TORCH_HOME=%~dp0data\cache\torch
-set TEMP=%~dp0data\tmp
-set TMP=%~dp0data\tmp
-
-start "" "%~dp0AutoApply.exe" %*
+set "AA_DATA_DIR=%~dp0data"
+set "AA_BROWSER_PROFILE_DIR=%~dp0data\cache\chromium_profile"
+set "AA_TEMP_DIR=%~dp0data\tmp"
+set "GPT4ALL_MODELS_DIR=%~dp0data\cache\gpt4all"
+set "SE_CACHE_PATH=%~dp0data\cache\selenium"
+set "SE_AVOID_STATS=true"
+set "HF_HOME=%~dp0data\cache\huggingface"
+set "PLAYWRIGHT_BROWSERS_PATH=%~dp0data\bin\pw-browsers"
+set "SPACY_DATA=%~dp0data\cache\spacy"
+set "TORCH_HOME=%~dp0data\cache\torch"
 ```
 
-With these variables set, AA writes **nothing** outside the USB drive's
-folder structure. See [PyInstaller Portable Build](../deployment/pyinstaller_portable.md)
-for the complete portable packaging guide.
-
-### Debugging & development
-
-| Variable | Effect |
-| -------- | ------ |
-| `AA_DEBUG=1` | Equivalent to `--debug` CLI flag — enables verbose logging |
-| `CONTAINER=1` | Forces container mode (needed for Podman / Kubernetes where auto‑detection fails) |
+AutoApply also sets `SE_AVOID_STATS=true` and `SE_CACHE_PATH` before Selenium
+driver creation so Selenium Manager telemetry stays disabled even if launched
+without a wrapper script. For verbose debug logging, pass `--debug` on the
+command line (subject to `policy.allow_debug_unredacted_console`).
 
 ---
 
 ## Admin policy
 
-IT administrators can deploy a JSON file that locks down AA's behaviour on
-shared computers. The file `aa_policy.json` is placed in AA's application
-directory (or on the USB drive root) and set to read‑only via OS permissions.
+Administrators on shared, school, or library machines can enforce mandatory
+locks via OS-native policy stores (`HKLM\SOFTWARE\Policies\AutoApply` on
+Windows, `/Library/Managed Preferences/org.autoapply.AutoApply.plist` or
+`/Library/Application Support/AutoApply/policies/policies.json` on macOS,
+`/etc/auto_apply/policies/policies.json` on Linux) or an administrator-owned
+`aa_policy.json`. User-writable `aa_policy.json` files act as editable
+recommended defaults rather than mandatory locks.
 
-A policy can restrict:
-
-- Allowed browsers
-- Maximum applications per session
-- Whether the browser must run headless
-- Minimum action delay
-- Whether research data collection is permitted
-- Which hiring platforms automated search may target (`search_platforms`;
-  an empty list disables the feature on that machine)
-
-The full syntax and deployment instructions are in the
-[Admin Policy Guide](../user_guide/admin_policy.md) and
-[Enterprise Deployment Guide](../user_guide/admin_policy.md).
+See the [Admin Policy Guide](../user_guide/admin_policy.md) for deployment
+templates, permissions, and `--check-policy` verification.
 
 ---
 
@@ -231,58 +208,16 @@ off by default and layered:
 
 | Layer | Setting | Default |
 | ----- | ------- | ------- |
-| App-wide | `discovery.use_ats_site_search` | `false` |
-| App-wide | `discovery.ats_platforms` | `[]` — platform names from `resources/ats/` |
-| App-wide | `discovery.site_search_strategy` | `per_platform` — one query per platform per engine per title/location |
+| App-wide | `discovery.use_ats_site_search` | `false (default)` |
+| App-wide | `discovery.ats_platforms` | `[] (default)` — platform names from `resources/ats/` |
+| App-wide | `discovery.site_search_strategy` | `per_platform (default)` — one query per platform per engine per title/location |
 | Per profile | `app_config.search_platforms` | `null` inherits; `[]` disables; a list targets exactly those platforms |
 | Per session | the wizard's platform question, or `--platforms` | unset inherits |
 | Per machine | `AdminPolicy.search_platforms` | `null` (no lock); a list locks the set, `[]` locks it off |
 
-Precedence, highest first: **admin lock → this session's choice → profile
-default → YAML**. The admin lock is applied after `config_overrides`, so the
-named lock wins even over a full-section override.
+Precedence, highest first: **mandatory OS policy lock → this session's choice →
+profile setting → recommended policy default → catalog default**.
 
 Only platforms whose search restriction is **measured by hand or documented
-by the vendor** are ever planned; the rest are refused, and the developer
-guide's verification checklist is how a platform earns admission. Unknown
-platform names are dropped with a printed note at session setup, never
-silently.
-
-Two related session-wide guards:
-
-| Key | Default | Meaning |
-| --- | ------- | ------- |
-| `max_queries_per_session` | 20 | Total queries a session may send, across every search task. A `SessionPlan` field; there is no `runtime_defaults.yaml` key for it. |
-| `discovery.between_provider_pause_min` / `discovery.between_provider_pause_max` | 1.0 / 2.0 seconds | Floor and ceiling of the per-host pacer: the spacing between two contacts to the *same* host — search engines during discovery, hiring-platform hosts during vetting and applying alike. Seeded jitter picks within the range. |
-
----
-
-## Configuration verification
-
-Run AA with the `--check-config` flag to validate your setup without starting
-a session:
-
-```bash
-python -m auto_apply --check-config
-```
-
-Output:
-
-```
-✅ Profile loaded: john-dev
-✅ Database accessible: ~/.auto_apply/applications.db
-✅ At least one browser available: chrome
-✅ Admin policy: none
-⚠️  Playwright browsers not installed — Selenium will be used
-⚠️  SpaCy model not installed — NLP tier disabled
-```
-
-This tells you exactly what is working and what is optional.
-
----
-
-## Next steps
-
-- [Running a Job Hunt](../user_guide/running_a_job_hunt.md) — session modes, GUI vs CLI
-- [Profiles & Privacy](../user_guide/profiles_and_privacy.md) — encryption, data storage, PII protection
-- [FAQ](../faq.md) — common errors and their fixes
+by the vendor** are ever planned; the rest are refused, and unknown platform
+names are dropped with a printed note at session setup, never silently.

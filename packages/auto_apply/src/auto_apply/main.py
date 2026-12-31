@@ -5,132 +5,36 @@ user interface (GUI or CLI). It is the ONLY file that should be called
 directly by the user or by __main__.py.
 
 Startup Sequence:
-    1. Pre-import argument parsing (--portable, --seed) — must run before
-       any auto_apply import because domain/config.py resolves paths at
-       import time.
-    2. Configure structured logging.
-    3. Parse command-line arguments (--cli, --debug, --check-config,
-       --seed, --profile, --portable, --export-research, --research-summary,
-       --research, --replay, --verify-research, --label, --encrypt-profile).
-    4. Initialize infrastructure (SQLite database with WAL mode).
-    5. Launch the selected interface or print configuration summary.
-
-The GUI is imported lazily to avoid requiring Tkinter on headless systems
-where only CLI mode is used. When tkinter is missing entirely (Debian and
-Ubuntu ship it as the separate apt package python3-tk; uv-managed CPython
-builds on those platforms do not include it), the GUI attempt prints an
-actionable, platform-specific remedy to stderr and continues into the CLI
-instead of killing the session. The ImportError is inspected first — the
-Tk remedy is printed only for genuine tkinter failures; any other missing
-module is named plainly, because a confidently wrong diagnosis is worse
-than none. Measured fact: a complete run reaches profile creation, registry
-build, browser cascade, orchestrator and teardown on a machine with no Tk
-at all.
-
-Usage:
-    python -m auto_apply                  # Launches GUI (default)
-    python -m auto_apply --cli            # Launches CLI
-    python -m auto_apply --debug          # Enables verbose logging
-    python -m auto_apply --check-config   # Prints environment summary and exits
-    python -m auto_apply --seed 42        # Deterministic mode (research reproducibility)
-    python -m auto_apply --profile nick   # Load a specific profile, skip selection
-    python -m auto_apply --portable       # Force portable mode (data in ./data/)
-    python -m auto_apply --export-research          # Export research signals and exit
-    python -m auto_apply --export-research --export-format parquet
-    python -m auto_apply --research-summary         # Summarise discovery data, exit
-    python -m auto_apply --research                 # View/change research participation, exit
-    python -m auto_apply --replay <corpus folder>   # Re-run the detectors over kept pages, exit
-    python -m auto_apply --verify-research <bundle> # Verify a research export bundle, exit
-    python -m auto_apply --label                    # Label pages and log applications
-    python -m auto_apply --encrypt-profile          # Encrypt the current profile
+    1. Parse command-line arguments via ``build_arg_parser()`` (zero disk or
+       environment side effects at import time).
+    2. Dispatch ``--finisher-payload`` and ``--uninstall`` immediately so a
+       person can always uninstall AutoApply even when a policy store is broken.
+    3. Dispatch ``--check-policy`` offline (zero directories, database, or
+       profile loaded; prints broken-store diagnostics and exits 78 on error).
+    4. Run ``PolicyBootstrapService.bootstrap()`` to validate mandatory OS
+       policy stores fail-closed (exit 78), classify ``InstallTrustTier``,
+       validate explicit CLI flags against active locks, and freeze
+       ``RuntimePaths`` before logging or storage initialization.
+    5. Dispatch ``--install``, configure structured logging with console-redaction
+       locks active from line 1, initialize infrastructure, and run the
+       requested subcommand or GUI/CLI surface.
 """
+
+from __future__ import annotations
 
 import argparse
 import logging
 import os
 import signal
 import sys
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from auto_apply.adapters.secondary.research.research_exporter import ExportFormat
-
-
-# ═════════════════════════════════════════════════════════════════════════════
-# Pre-import argument parsing — must run BEFORE any auto_apply imports.
-# domain/config.py computes USER_DATA_DIR and friends at import time, so the
-# AA_DATA_DIR and AA_RANDOM_SEED env vars must be set before the first
-# import of any auto_apply module.
-# ═════════════════════════════════════════════════════════════════════════════
-
-def _pre_import_parse() -> None:
-    """Parse --portable and --seed before importing auto_apply modules.
-
-    domain/config.py computes USER_DATA_DIR and friends at import time.
-    Setting AA_DATA_DIR via env var before that import is the only way
-    to redirect all data paths for portable mode.  Similarly, the random
-    seed must be set before any component reads it.
-    """
-    pre_parser = argparse.ArgumentParser(add_help=False)
-    pre_parser.add_argument(
-        "--portable",
-        action="store_true",
-        default=False,
-        help=(
-            "Force portable mode: store all data in ./data/ relative to the "
-            "current working directory.  Equivalent to setting AA_DATA_DIR=./data."
-        ),
-    )
-    pre_parser.add_argument(
-        "--seed",
-        type=int,
-        default=None,
-        metavar="N",
-        help="Deterministic mode with random seed N.",
-    )
-    pre_parser.add_argument(
-        "--uninstall",
-        action="store_true",
-        default=False,
-        help="Remove everything AA created and exit (see the main parser).",
-    )
-    pre_parser.add_argument(
-        "--finisher-payload",
-        metavar="PATH",
-        default=None,
-        help=argparse.SUPPRESS,  # the detached finisher's private entry point
-    )
-    pre_args, _ = pre_parser.parse_known_args()
-
-    if pre_args.uninstall or pre_args.finisher_payload:
-        # The path that REMOVES the data home must not let config.py's
-        # import-time directory creation recreate it on the way in — nor let
-        # a verify-after-delete find it again. This is the only suppression
-        # point that runs before any auto_apply import.
-        os.environ["AA_NO_CREATE_DIRS"] = "1"
-        # Nor write bytecode: with PYTHONPYCACHEPREFIX inside the data home,
-        # any module imported after the delete would recreate the folder.
-        sys.dont_write_bytecode = True
-
-    if pre_args.portable:
-        portable_data = Path.cwd() / "data"
-        os.environ["AA_DATA_DIR"] = str(portable_data)
-        print(f"[Portable mode] Data directory: {portable_data}")  # noqa: T201
-
-    if pre_args.seed is not None:
-        os.environ["AA_RANDOM_SEED"] = str(pre_args.seed)
-
-
-_pre_import_parse()
-
-# ═════════════════════════════════════════════════════════════════════════════
-# Now it's safe to import auto_apply modules — config paths are resolved.
-# ═════════════════════════════════════════════════════════════════════════════
-
-from auto_apply.domain.models.ui_contract import parse_platform_names
-from auto_apply.infrastructure.logging_setup import setup_logging
-from auto_apply.infrastructure.composition_root import build_app_services, build_session
+    from auto_apply.domain.ports.execution_context_port import ExecutionContextProbePort
+    from auto_apply.domain.ports.policy_source_port import PolicySourcePort
 
 
 def _tk_install_hint() -> str:
@@ -351,9 +255,24 @@ def _print_check_config(profile_repo) -> None:
     print(f" Tkinter (GUI)     : {tk_status}")
     if admin and admin.has_any_constraint():
         _policy_state = "active" if admin.active_constraint_labels() else "planned-only"
-        print(f" Admin policy      : {_policy_state} ({admin.policy_version})")
+        print(f" Admin policy      : {_policy_state} ({admin.policy_version}, {admin.policy_source})")
     else:
         print(" Admin policy      : none")
+
+    from auto_apply.adapters.primary.cli.policy_screen import (  # noqa: PLC0415
+        print_check_config_context_lines,
+    )
+    from auto_apply.adapters.secondary.persistence.policy_manager import (  # noqa: PLC0415
+        get_active_policy_bundle,
+    )
+    from auto_apply.infrastructure.policy_bootstrap import (  # noqa: PLC0415
+        get_active_execution_context,
+    )
+
+    print_check_config_context_lines(
+        get_active_execution_context(),
+        get_active_policy_bundle(),
+    )
 
     # Resolved pointer/scroll behaviour — validated by the same MotionConfig
     # the session is validated with at registry build, printed so an engineer
@@ -709,6 +628,9 @@ def _handle_uninstall(args) -> None:
     from auto_apply.adapters.primary.cli.lifecycle_screen import (  # noqa: PLC0415
         run_uninstall,
     )
+    from auto_apply.infrastructure.composition_root import (  # noqa: PLC0415
+        build_app_services,
+    )
 
     services = build_app_services()
     engine = services.build_uninstall_engine()
@@ -754,6 +676,9 @@ def _handle_install(args) -> None:
         InstallEnvironment,
     )
     from auto_apply.domain.config import IS_FROZEN  # noqa: PLC0415
+    from auto_apply.infrastructure.composition_root import (  # noqa: PLC0415
+        build_app_services,
+    )
 
     services = build_app_services()
 
@@ -798,19 +723,8 @@ def _handle_install(args) -> None:
     sys.exit(code)
 
 
-def main() -> None:
-    """Parses arguments and executes the selected run mode."""
-    def _sigint_handler(sig, frame):
-        print("\nInterrupted — exiting.")  # noqa: T201
-        sys.exit(0)
-    signal.signal(signal.SIGINT, _sigint_handler)
-
-    # 1. Parse Arguments — BEFORE logging setup. setup_logging's
-    # console_level and debug_mode parameters always existed but were never
-    # passed; calling it bare here meant --debug arrived after the console
-    # handler was capped at INFO, and the old post-parse root setLevel was a
-    # no-op (the root logger was already DEBUG). The handler is the
-    # bottleneck; the flag now reaches it.
+def build_arg_parser() -> argparse.ArgumentParser:
+    """Construct the canonical AutoApply command-line argument parser."""
     parser = argparse.ArgumentParser(
         description="AutoApply: Autonomous Agent (Secret) Job"
     )
@@ -828,6 +742,15 @@ def main() -> None:
         "--check-config",
         action="store_true",
         help="Print environment/capability summary and exit",
+    )
+    parser.add_argument(
+        "--check-policy",
+        action="store_true",
+        help=(
+            "Inspect install trust tier, Python isolated mode (-I), OS mandatory "
+            "and recommended policy stores, and pre-profile option defaults "
+            "offline, then exit (exits 78 if a mandatory policy store is invalid)."
+        ),
     )
     parser.add_argument(
         "--seed",
@@ -1165,39 +1088,208 @@ def main() -> None:
         action="store_true",
         help="With --install: no network — install from a pre-populated root only.",
     )
-    args = parser.parse_args()
-    args.explicit_cli_argv = tuple(sys.argv[1:])
+    return parser
 
-    # ── Finisher and uninstall dispatch BEFORE logging setup and
-    # build_session: the path that removes the data home must create nothing
-    # on its way in — no log file, no database, no directories.
-    # _pre_import_parse has already suppressed config.py's import-time
-    # directory creation on both paths.
+
+def _is_gui_surface_launch(args: argparse.Namespace) -> bool:
+    """Return True when args request launching the interactive GUI surface."""
+    non_gui_flags = (
+        args.cli,
+        args.check_config,
+        args.check_policy,
+        args.export_research,
+        args.research_summary,
+        args.research,
+        bool(args.replay),
+        bool(args.verify_research),
+        args.label,
+        args.encrypt_profile,
+        args.print_plan,
+        args.uninstall,
+        bool(args.finisher_payload),
+        args.install,
+        args.search,
+        args.search_recent,
+        args.search_clear_recent,
+        bool(args.search_surface),
+        bool(args.search_platform),
+        bool(args.search_company),
+        bool(args.search_terms),
+        bool(args.search_any_of),
+        bool(args.search_exclude),
+        bool(args.search_in_title),
+        bool(args.search_location),
+        bool(args.search_option),
+        args.search_open,
+        args.search_keep,
+    )
+    return not any(non_gui_flags)
+
+
+def _should_show_shortcut_refusal_window() -> bool:
+    """True only when launched without an interactive terminal or captured pipe (e.g. desktop shortcut)."""
+    err = sys.stderr
+    if err is None:
+        return True
+    try:
+        if err.isatty():
+            return False
+        fileno = err.fileno()
+        import stat as _stat  # noqa: PLC0415
+
+        mode = os.fstat(fileno).st_mode
+        # Character device (/dev/null, NUL) from a windowless shortcut -> show dialog;
+        # FIFO pipe or regular file from automated subprocess capture -> never block!
+        return bool(_stat.S_ISCHR(mode))
+    except Exception:
+        return False
+
+
+def setup_logging(*args, **kwargs) -> None:
+    """Lazy entry-point delegate to ``infrastructure.logging_setup.setup_logging``."""
+    from auto_apply.infrastructure.logging_setup import (  # noqa: PLC0415
+        setup_logging as _impl,
+    )
+
+    _impl(*args, **kwargs)
+
+
+def build_session(*args, **kwargs):
+    """Lazy entry-point delegate to ``infrastructure.composition_root.build_session``."""
+    from auto_apply.infrastructure.composition_root import (  # noqa: PLC0415
+        build_session as _impl,
+    )
+
+    return _impl(*args, **kwargs)
+
+
+def _default_gui_refusal_window(title: str, message: str) -> None:
+    """Show a minimal zero-profile, zero-DB, zero-log refusal dialog when Tk is usable."""
+    try:
+        import tkinter as tk  # noqa: PLC0415
+        from tkinter import messagebox  # noqa: PLC0415
+
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror(title, message, parent=root)
+        root.destroy()
+    except Exception:
+        pass
+
+
+def run_main(
+    argv: Sequence[str] | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    policy_adapter: "PolicySourcePort | None" = None,
+    context_probe: "ExecutionContextProbePort | None" = None,
+    uninstall_handler: Callable[[argparse.Namespace], int] | None = None,
+    gui_refusal_notifier: Callable[[str, str], None] | None = None,
+    force_gui_refusal_dialog: bool = False,
+) -> int:
+    """Execute the AutoApply startup sequence and return an exit status code."""
+    import auto_apply.domain.config as domain_config  # noqa: PLC0415
+
+    raw_argv = tuple(sys.argv[1:] if argv is None else argv)
+    parser = build_arg_parser()
+    args = parser.parse_args(list(raw_argv))
+    args.explicit_cli_argv = raw_argv
+
+    # 1. Finisher and uninstall ALWAYS run first — even when a mandatory policy
+    # store is broken — and create zero directories or bytecode in the data home.
     if args.finisher_payload:
+        sys.dont_write_bytecode = True
         from auto_apply.application.services.uninstall.finisher import (  # noqa: PLC0415
             run_and_report,
         )
 
-        sys.exit(run_and_report(Path(args.finisher_payload)))
+        return int(run_and_report(Path(args.finisher_payload)))
 
     if args.uninstall:
+        sys.dont_write_bytecode = True
+        if uninstall_handler is not None:
+            return int(uninstall_handler(args))
         _handle_uninstall(args)
+        return 0
 
+    from auto_apply.adapters.primary.cli.policy_screen import (  # noqa: PLC0415
+        print_policy_notices_stderr,
+        print_policy_refusal_stderr,
+        print_portable_banner,
+        run_check_policy_screen,
+    )
+    from auto_apply.domain.models.execution_context import (  # noqa: PLC0415
+        InstallTrustTier,
+    )
+    from auto_apply.domain.options.models import (  # noqa: PLC0415
+        POLICY_CONFLICT_EXIT_CODE,
+        PolicyBootstrapError,
+    )
+    from auto_apply.infrastructure.policy_bootstrap import (  # noqa: PLC0415
+        PolicyBootstrapService,
+    )
+
+    bootstrap_svc = PolicyBootstrapService(
+        policy_adapter=policy_adapter,
+        context_probe=context_probe,
+    )
+
+    # 2. Offline --check-policy: runs even when mandatory policy is broken,
+    # creates zero directories/DB/profile, and returns 0 or 78.
+    if args.check_policy:
+        diag = bootstrap_svc.inspect_for_check_policy(
+            argv=raw_argv,
+            environ=environ,
+        )
+        return run_check_policy_screen(diag)
+
+    # 3. Arm pre-policy dynamic-path guard, validate mandatory OS policy & CLI
+    # locks fail-closed, and freeze RuntimePaths before logging or build_session.
+    domain_config.begin_startup_bootstrap()
+    try:
+        boot = bootstrap_svc.bootstrap(
+            argv=raw_argv,
+            environ=environ,
+            freeze_global_state=True,
+        )
+    except PolicyBootstrapError as exc:
+        domain_config.reset_runtime_paths()
+        print_policy_refusal_stderr(exc)
+        if _is_gui_surface_launch(args):
+            notifier = gui_refusal_notifier or _default_gui_refusal_window
+            if force_gui_refusal_dialog or _should_show_shortcut_refusal_window():
+                notifier("AutoApply — Policy Refusal", str(exc))
+        return int(exc.exit_code)
+
+    # 4. --install runs after mandatory policy validation; refuses non-admin
+    # repair over an OS_ENFORCED installation.
     if args.install:
+        if (
+            boot.context.trust_tier == InstallTrustTier.OS_ENFORCED
+            and boot.context.running_as_admin_or_root.value != "true"
+        ):
+            msg = (
+                "Refusing --install: this installation is OS_ENFORCED and can "
+                "only be modified by an operating-system administrator."
+            )
+            print_policy_refusal_stderr(RuntimeError(msg))
+            return POLICY_CONFLICT_EXIT_CODE
         _handle_install(args)
+        return 0
 
-    # 2. Configure Logging — with the parsed flag, respecting active policy.
-    from auto_apply.adapters.secondary.persistence.policy_manager import (  # noqa: PLC0415
-        PolicyManager,
-    )
+    if args.portable:
+        print_portable_banner(boot.runtime_paths.user_data_dir)
 
-    _boot_policy = PolicyManager.load_admin_policy()
-    _debug_forbidden = (
-        _boot_policy is not None
-        and _boot_policy.enforcement_tier != "recommended"
-        and _boot_policy.allow_debug_unredacted_console is False
+    if boot.policy_bundle.demoted_notices:
+        print_policy_notices_stderr(boot.policy_bundle.demoted_notices)
+
+    # 5. Configure structured logging with console-redaction locks active from line 1.
+    _allow_unredacted_debug = bool(
+        boot.pre_profile_resolved.effective_config["policy"][
+            "allow_debug_unredacted_console"
+        ]
     )
-    _effective_debug = bool(args.debug and not _debug_forbidden)
+    _effective_debug = bool(args.debug and _allow_unredacted_debug)
     setup_logging(
         console_level=logging.DEBUG if _effective_debug else logging.INFO,
         debug_mode=_effective_debug,
@@ -1207,22 +1299,20 @@ def main() -> None:
     if _effective_debug:
         logger.debug("Logging - DEBUG ENABLED")
 
-    # ── Deterministic mode — set env var before any component reads config ──
     if args.seed is not None:
         os.environ["AA_RANDOM_SEED"] = str(args.seed)
         logger.info("Deterministic mode | seed=%d", args.seed)
 
-    # ── Portable mode — AA_DATA_DIR already set by _pre_import_parse if
-    # --portable was passed; the main parser recognises it for help text.
     if args.portable:
-        logger.info(
-            "Portable mode | data=%s",
-            os.environ.get("AA_DATA_DIR", "./data"),
-        )
+        logger.info("Portable mode | data=%s", boot.runtime_paths.user_data_dir)
 
     logger.info("Bootstrapping AutoApply...")
 
-    # 3. Initialize Infrastructure
+    # 6. Initialize Infrastructure
+    from auto_apply.infrastructure.composition_root import (  # noqa: PLC0415
+        build_app_services,
+    )
+
     try:
         profile_repo = build_session()
         app_services = build_app_services(profile_repo=profile_repo)
@@ -1230,46 +1320,37 @@ def main() -> None:
         logger.critical(
             "Infrastructure initialization failed: %s", exc, exc_info=True
         )
-        sys.exit(1)
+        return 1
 
-    # 3b. Validate explicit CLI flags against active policy locks before any surface runs
-    from auto_apply.adapters.primary.cli.plan_screen import (  # noqa: PLC0415
-        validate_cli_flags_or_report,
-    )
-
-    _cli_conflict_code = validate_cli_flags_or_report(args, app_services)
-    if _cli_conflict_code is not None:
-        sys.exit(_cli_conflict_code)
-
-    # 4. Research export mode (exits after export — no session started)
+    # 7. Dispatch subcommands
     if args.export_research:
         _handle_export_research(args)
+        return 0
 
-    # 4b. Research summary mode (exits after printing — no session started)
     if args.research_summary:
         _handle_research_summary()
+        return 0
 
-    # 4c. Labelling mode (exits when the person quits — no session started)
     if args.label:
         _handle_label()
+        return 0
 
-    # 4d. Research consent screen (interactive; exits when the user quits)
     if args.research:
         _handle_research(app_services)
+        return 0
 
-    # 4e. Replay (exits when done — no session started)
     if args.replay:
         _handle_replay(args)
+        return 0
 
-    # 4f. Research bundle verification (exits when done — no session started)
     if args.verify_research:
         _handle_verify_research(args, app_services)
+        return 0
 
-    # 4h. Plan preview (exits after printing — no session, no browser)
     if args.print_plan:
         _handle_print_plan(args, app_services)
+        return 0
 
-    # 4g. Search builder (exits after building — no session started)
     if (
         args.search
         or args.search_recent
@@ -1287,17 +1368,19 @@ def main() -> None:
         or args.search_keep
     ):
         _handle_search(args, app_services)
+        return 0
 
-    # 5. Profile encryption mode (exits after encryption)
     if args.encrypt_profile:
         _handle_encrypt_profile(profile_repo)
+        return 0
 
-    # 6. Check-config mode
     if args.check_config:
         _print_check_config(profile_repo)
-        return
+        return 0
 
-    # 7. Launch Interface
+    # 8. Launch Interface
+    from auto_apply.domain.models.ui_contract import parse_platform_names  # noqa: PLC0415
+
     profile_override = args.profile
 
     if args.cli:
@@ -1313,6 +1396,19 @@ def main() -> None:
             app_services=app_services,
             profile_override=profile_override,
         )
+    return 0
+
+
+def main() -> None:
+    """Entry point invoked by ``python -m auto_apply``."""
+    def _sigint_handler(sig, frame):
+        print("\nInterrupted — exiting.")  # noqa: T201
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, _sigint_handler)
+    rc = run_main()
+    if rc != 0:
+        sys.exit(rc)
 
 
 if __name__ == "__main__":

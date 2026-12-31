@@ -28,8 +28,26 @@ import logging
 import logging.handlers
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
-from auto_apply.domain.config import LOG_DIR
+import auto_apply.domain.config as _domain_config
+
+if TYPE_CHECKING:
+    from auto_apply.domain.config import LOG_DIR
+
+
+def _current_log_dir() -> Path:
+    override = globals().get("LOG_DIR")
+    if isinstance(override, Path):
+        return override
+    return _domain_config.LOG_DIR
+
+
+def __getattr__(name: str) -> Any:
+    if name == "LOG_DIR":
+        return _current_log_dir()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class JSONFormatter(logging.Formatter):
@@ -105,8 +123,9 @@ def setup_logging(
         debug_mode (bool): If True, PII filtering is disabled on the console
             handler so developers can see real data.
     """
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    log_file = LOG_DIR / "app.log"
+    log_dir = _current_log_dir()
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = log_dir / "app.log"
 
     root_logger = logging.getLogger()
     root_logger.setLevel(logging.DEBUG)  # Capture everything

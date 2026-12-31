@@ -21,7 +21,8 @@ auto-apply                # console script, available after install
 | --- | --- | --- |
 | `--cli` | — | Run the terminal interface instead of the GUI |
 | `--debug` | — | Verbose debug logging |
-| `--check-config` | — | Print an environment and capability summary — including the resolved motion (pointer/scroll) profile and its effective values — then exit |
+| `--check-config` | — | Print an environment and capability summary — including resolved data/log paths and the active motion profile — then exit |
+| `--check-policy` | — | Inspect install trust tier, Python isolated mode (`-I`), OS mandatory and recommended policy stores, and pre-profile option defaults offline (creates zero directories; exits `78` if a mandatory policy store is invalid) |
 | `--profile` | `NAME_OR_PATH` | Use a named profile or a profile file for this run |
 | `--portable` | — | Store all data in `./data/` relative to the working directory |
 | `--seed` | `N` | Deterministic mode. Identical configuration produces identical execution traces |
@@ -84,17 +85,30 @@ exits non-zero. `--platforms` also applies to a real CLI session
 (`python -m auto_apply --cli --platforms jobvite`); `none` disables platform
 targeting for that session.
 
-## Flags parsed before anything else
+## Inspecting policy (`--check-policy`)
 
-`--portable` and `--seed` are read by a **pre-parser** that runs before any
-`auto_apply` module is imported.
+```bash
+python -m auto_apply --check-policy
+```
 
-This is not tidiness. `domain/config.py` computes the data directories at import
-time, so `AA_DATA_DIR` must be set before that import happens or portable mode
-silently writes to the wrong place. The seed has the same constraint: it must be
-in the environment before any component reads it.
+Runs offline with no browser, no database, no profile, and zero directory
+creation. Prints `Install Trust Tier:`, `Python Isolated Mode (-I):`, and
+`Mandatory OS Policy:`, followed by every inspected OS/recommended store status
+and pre-profile option values (`(default)` labels, plus a separate section for
+planned options). Use `--print-plan --profile <name>` to preview a session after
+merging a specific user profile.
 
-Both flags are also declared on the main parser so they appear in `--help`.
+## Startup policy & path resolution
+
+Mandatory OS policy and install trust tier are resolved **first** at startup
+(`PolicyBootstrapService`) before logging is configured and before `RuntimePaths`
+resolves or creates any data folder. When `allow_environment_overrides` is
+locked to `false` (the default on `OS_ENFORCED` installs), `AA_DATA_DIR` and
+other environment overrides are ignored from the first line of execution,
+existing managed installs locate `<root>/data` from a verified `<root>/install.json`
+manifest, and `--portable` is refused with exit code `78`. (`--uninstall` and
+`--check-policy` dispatch before policy refusal so a malformed policy never
+traps an installation.)
 
 ## Determinism
 
@@ -151,26 +165,41 @@ you forget the password — that is a property of the encryption, not an oversig
 
 ## Environment variables
 
+All `AA_*`, `GPT4ALL_MODELS_DIR`, and `AUDIT_DISCOVERY` overrides are gated by
+`policy.allow_environment_overrides` (`False (default)` on `OS_ENFORCED`
+installs, `True (default)` elsewhere), except `AA_SCREEN_READER` accessibility
+hints when screen-reader mode is not locked:
+
 | Variable | Effect |
 | --- | --- |
-| `AA_DATA_DIR` | Root for all data AA writes. `--portable` sets it to `./data` |
+| `AA_DATA_DIR` | Root for all data AA writes (`--portable` sets `./data` when environment overrides are permitted) |
+| `AA_MANAGED_ROOT` | Managed installation root written by `install.ps1` / `install.sh` launchers |
 | `AA_RANDOM_SEED` | Equivalent to `--seed` |
+| `AA_BROWSER_PROFILE_DIR` | Override Chromium profile cache directory |
+| `AA_GECKO_PROFILE_ROOT` | Override Firefox/Gecko profile root directory |
+| `AA_TEMP_DIR` | Override AA temporary directory |
+| `AA_BROWSER_BINARY_PATH` / `AA_FIREFOX_BINARY_PATH` / `AA_CHROMEDRIVER_PATH` | Custom browser/driver binary paths (also gated by `policy.allow_custom_browser_binaries`) |
+| `AA_ALLOW_SYNCED_PROFILE` | Opt-in override (`1`/`true`/`yes`) permitting submissions when the data folder lies inside a cloud-synced root |
+| `AA_SCREEN_READER` | Accessibility hint (`1`/`true`/`yes`) enabling linear no-redraw CLI output |
+| `GPT4ALL_MODELS_DIR` | Directory containing local GPT4All model files (`gpt4all.models_dir`) |
+| `AUDIT_DISCOVERY` | Enable per-query discovery math audit JSONL output (`developer.audit_discovery`) |
 | `PYTHONIOENCODING` | CI sets `utf-8`. AA reconfigures the console itself, so this is belt and braces |
 
 ## Exit behaviour
 
-`--check-config`, `--export-research`, `--research-summary`, `--research`,
-`--replay`, `--label`, `--encrypt-profile`, `--print-plan` and the `--search*`
-builder flags exit after completing their work; interactive sessions run until
-you stop them.
+`--check-config`, `--check-policy`, `--export-research`, `--research-summary`,
+`--research`, `--replay`, `--label`, `--encrypt-profile`, `--print-plan` and
+the `--search*` builder flags exit after completing their work; interactive
+sessions run until you stop them.
 
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Command completed cleanly |
 | `1` | General runtime, validation, or missing-profile failure |
 | `2` | Invalid command-line syntax (`argparse`) or missing `--replay` input directory |
-| `78` | **Policy conflict (`POLICY_CONFLICT_EXIT_CODE` / `EX_CONFIG`):** an explicit command-line flag conflicted with an active policy lock (`Refusing run: CLI flag <flag> conflicts with active policy lock <key>=<val>`) |
+| `78` | **Policy failure or conflict (`POLICY_CONFLICT_EXIT_CODE` / `EX_CONFIG`):** a mandatory OS policy store had malformed syntax, unsafe permissions/symlinks, invalid field types, or unknown keys, or an explicit CLI flag / unverifiable managed root conflicted with an active mandatory policy lock |
 
-`[PARTIAL]` — exit code `78` for explicit CLI policy conflicts and `--replay`'s
-exit codes `0`/`2` are pinned; a full per-command exit-code table for remaining
-subcommands is `[PLANNED]`.
+`[PARTIAL]` — exit code `78` for mandatory policy store errors and CLI policy
+conflicts, `--verify-research`'s `0`/`1`/`2`, and `--replay`'s `0`/`2` are
+pinned; a full per-command exit-code table for remaining subcommands is
+`[PLANNED]`.

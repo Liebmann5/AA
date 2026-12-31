@@ -29,11 +29,14 @@ When you finish this guide, your USB drive will contain:
 - A portable Firefox browser (optional, smaller alternative).
 - All AA resources (ATS descriptors, locale files, profile templates).
 - Cache directories redirected to the drive (AI models, browser profiles).
-- An optional `aa_policy.json` for admin enforcement.
+- An optional `aa_policy.json` for recommended organisation defaults (on a
+  user-writable USB drive `aa_policy.json` provides editable defaults;
+  mandatory locks must be configured in the host computer's OS policy store).
 
 The total size is approximately **200–300 MB** depending on which browsers
-you bundle. Nothing is written to the host computer’s registry, user
-profile, or temporary folders.
+you bundle. (`[PLANNED]` — PyInstaller one-folder packaging and automated
+zero-host-trace verification are documented targets; see
+[STATUS.md](../STATUS.md) for current USB containment status.)
 
 ---
 
@@ -218,7 +221,7 @@ E:\                              (your USB drive root)
 │   │   └── chrome.exe
 │   └── firefox\
 │       └── firefox.exe
-├── aa_policy.json               (optional admin policy)
+├── aa_policy.json               (optional recommended defaults)
 └── launch_portable.bat          (the launch script)
 ```
 
@@ -240,17 +243,18 @@ setlocal
 REM Get the drive letter and path where this script lives
 set "PORTABLE_ROOT=%~dp0"
 
-REM ---- Redirect all data to the USB drive ----
-set "AA_PROFILE_PATH=%PORTABLE_ROOT%data\profiles\default.json"
-set "AA_DB_PATH=%PORTABLE_ROOT%data\applications.db"
-set "AA_LOG_DIR=%PORTABLE_ROOT%data\logs"
+REM ---- Redirect all AA data, caches, and Selenium Manager onto the USB drive ----
+set "AA_DATA_DIR=%PORTABLE_ROOT%data"
+set "AA_BROWSER_PROFILE_DIR=%PORTABLE_ROOT%data\cache\chromium_profile"
+set "AA_TEMP_DIR=%PORTABLE_ROOT%data\tmp"
+set "GPT4ALL_MODELS_DIR=%PORTABLE_ROOT%data\cache\gpt4all"
+set "SE_CACHE_PATH=%PORTABLE_ROOT%data\cache\selenium"
+set "SE_AVOID_STATS=true"
 
-REM ---- Cache directories (prevent writes to %APPDATA%, %LOCALAPPDATA%, etc.) ----
+REM ---- Third-party library cache directories ----
 set "HF_HOME=%PORTABLE_ROOT%data\cache\huggingface"
-set "GPT4ALL_CACHE=%PORTABLE_ROOT%data\cache\gpt4all"
 set "SPACY_DATA=%PORTABLE_ROOT%data\cache\spacy"
 set "TORCH_HOME=%PORTABLE_ROOT%data\cache\torch"
-set "USER_DATA_DIR=%PORTABLE_ROOT%data\cache\chromium_profile"
 
 REM ---- Playwright browsers (if bundled) ----
 set "PLAYWRIGHT_BROWSERS_PATH=%PORTABLE_ROOT%bin\pw-browsers"
@@ -262,6 +266,9 @@ set "TMP=%PORTABLE_ROOT%data\tmp"
 REM ---- Portable browser binary ----
 set "AA_BROWSER_BINARY_PATH=%PORTABLE_ROOT%bin\chromium\chrome.exe"
 
+REM ---- Ensure PORTABLE marker exists for policy-locked hosts ----
+if not exist "%PORTABLE_ROOT%PORTABLE" type nul > "%PORTABLE_ROOT%PORTABLE" 2>nul
+
 REM ---- Create directories if they don't exist ----
 mkdir "%PORTABLE_ROOT%data\profiles" 2>nul
 mkdir "%PORTABLE_ROOT%data\logs" 2>nul
@@ -270,65 +277,69 @@ mkdir "%PORTABLE_ROOT%data\screenshots" 2>nul
 mkdir "%PORTABLE_ROOT%data\cache" 2>nul
 mkdir "%PORTABLE_ROOT%data\tmp" 2>nul
 
-REM ---- Launch ----
+REM ---- Launch in the current console so refusal notices stay visible ----
 echo Starting AutoApply (portable mode)...
 echo Data directory: %PORTABLE_ROOT%data
 echo.
-start "" /wait "%PORTABLE_ROOT%AutoApply.exe" %*
+"%PORTABLE_ROOT%AutoApply.exe" %*
+set "EXIT_STATUS=%ERRORLEVEL%"
 
 REM ---- Cleanup temp files on exit ----
 rmdir /s /q "%PORTABLE_ROOT%data\tmp" 2>nul
 mkdir "%PORTABLE_ROOT%data\tmp" 2>nul
 
 echo.
-echo AutoApply closed. All data saved to the USB drive.
+if "%EXIT_STATUS%"=="0" (
+    echo AutoApply closed. All data saved to the USB drive.
+) else (
+    echo AutoApply exited with code %EXIT_STATUS%. Review any policy or startup message above.
+)
 pause
+exit /b %EXIT_STATUS%
 ```
 
 !!! important
-    The `start "" /wait` command waits for `AutoApply.exe` to exit before
-    running the cleanup. This ensures that any temporary files used during
-    the session are removed, leaving the USB drive in a clean state.
+    Running `"%PORTABLE_ROOT%AutoApply.exe" %*` directly in the launcher console
+    waits for `AutoApply.exe` to exit before cleaning `data\tmp`, keeps any
+    startup or policy refusal messages (`exit code 78`) visible in the window,
+    and propagates `%EXIT_STATUS%` to callers. On shared computers whose mandatory OS
+    policy sets `allow_environment_overrides: false`, `AutoApply.exe` (and source
+    checkouts on a USB drive carrying the `PORTABLE` marker file) still opens
+    `%PORTABLE_ROOT%data` directly; if a given `AA_DATA_DIR` cannot be verified
+    to match the trusted data folder, AutoApply refuses with exit code `78`
+    rather than opening an empty fallback folder.
 
 ---
 
-## 5. Cache Redirection in `main.py`
+## 5. Lazy `RuntimePaths` and Cache Redirection
 
-The environment variables in the launch script are the primary mechanism
-for redirecting caches. For an extra layer of safety, AA also sets these
-variables **programmatically** in `main.py` before any third‑party library
-is imported. This guards against a user launching `AutoApply.exe` directly
-without the batch script.
+When frozen (`IS_FROZEN == True`) or when a `PORTABLE` marker file sits next to
+the package root, `RuntimePaths.resolve()` in `domain/config.py` resolves
+`user_data_dir` to `<APP_ROOT>/data` after mandatory OS policy validation,
+keeping `profiles/`, `logs/`, `checkpoints/`, `screenshots/`, `cache/`, and
+`tmp/` under that root without import-time directory creation. `SeleniumProvider`
+also sets `SE_AVOID_STATS="true"` and `SE_CACHE_PATH` to `<user_data_dir>/cache/selenium`
+when creating a driver.
 
-Add this function to `main.py`, called at the very top before any other
-imports:
+For third-party ML libraries bundled in a frozen portable image, an entry-point
+hook can set fallback environment variables onto `<APP_ROOT>/data/cache`:
 
 ```python
-def _redirect_caches_to_app_root() -> None:
-    """Force all third‑party libraries to store data on the portable drive."""
+def _redirect_third_party_caches() -> None:
+    """Redirect optional ML library caches onto the portable drive."""
     from auto_apply.domain.config import APP_ROOT, IS_FROZEN
 
     if not IS_FROZEN:
-        return  # Dev mode — use normal cache locations
+        return
 
     cache_dir = APP_ROOT / "data" / "cache"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-
     os.environ.setdefault("HF_HOME", str(cache_dir / "huggingface"))
-    os.environ.setdefault("GPT4ALL_CACHE", str(cache_dir / "gpt4all"))
+    os.environ.setdefault("GPT4ALL_MODELS_DIR", str(cache_dir / "gpt4all"))
     os.environ.setdefault("SPACY_DATA", str(cache_dir / "spacy"))
     os.environ.setdefault("TORCH_HOME", str(cache_dir / "torch"))
     os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH",
                           str(APP_ROOT / "data" / "bin" / "pw-browsers"))
-    os.environ.setdefault("USER_DATA_DIR",
-                          str(cache_dir / "chromium_profile"))
-    os.environ.setdefault("TEMP", str(APP_ROOT / "data" / "tmp"))
-    os.environ.setdefault("TMP", str(APP_ROOT / "data" / "tmp"))
 ```
-
-The `os.environ.setdefault` calls ensure that the launch script’s
-environment variables take precedence — the programmatic redirects are a
-fallback, not an override.
 
 ---
 
@@ -363,28 +374,19 @@ profiles and databases.
 
 ---
 
-## 8. Verifying Zero Traces
+## 8. Host Footprint Inspection (`[PLANNED]`)
 
-AA includes a built‑in verification mode that scans the host machine for any
-files accidentally written outside the USB drive. Run it like this:
+To confirm where AutoApply resolved its data folder, log file, and active
+policy tier on the target machine, run:
 
 ```bash
-AutoApply.exe --verify-portable
+python -m auto_apply --check-config
+python -m auto_apply --check-policy
 ```
 
-On exit, AA prints a report:
-
-```
-✅ No files written to %TEMP%
-✅ No files written to %LOCALAPPDATA%
-✅ No files written to %APPDATA%
-✅ No registry keys created
-✅ Portable integrity verified
-```
-
-If any file is found outside the drive, AA logs its path and a warning. This
-mode is designed for IT administrators and security‑conscious users who need
-to prove that AA leaves the host machine completely untouched.
+Automated post-exit host-footprint sweeping (verifying zero surviving files in
+`%TEMP%`, `%LOCALAPPDATA%`, or `%APPDATA%`) is `[PLANNED]` — see
+[STATUS.md](../STATUS.md) before assuming zero host traces.
 
 ---
 
@@ -409,17 +411,19 @@ excludes=[
 
 The core AA (Selenium + BS4 + form filling) will still work perfectly.
 
-### Bundling an admin policy
+### Bundling recommended defaults
 
-Place `aa_policy.json` in the USB root, next to `AutoApply.exe`. AA
-automatically detects and enforces it. No code changes needed. This is how
-IT admins can distribute pre‑configured, locked‑down portable builds.
+Place `aa_policy.json` in the USB root, next to `AutoApply.exe`. Because files
+on a user-owned USB drive are user-writable, AutoApply loads that file in the
+`recommended` tier (seeding editable defaults for new profiles without claiming
+tamper-resistant locks). Mandatory institutional locks must be deployed in the
+host computer's OS policy store (`HKLM`, Managed Preferences, or `/etc`).
 
 ### Adding a custom profile
 
-If you want the portable build to come with a pre‑filled profile (e.g. for
-a kiosk or a specific user), place the profile JSON in `data/profiles/` on
-the USB drive and set `AA_PROFILE_PATH` to point to it in the launch script.
+If you want the portable build to come with a pre-filled profile, place the
+profile JSON in `data/profiles/<name>.json` on the USB drive and pass
+`--profile <name>` when launching if multiple profiles exist.
 
 ---
 
@@ -428,10 +432,9 @@ the USB drive and set `AA_PROFILE_PATH` to point to it in the launch script.
 | Problem | Solution |
 | ------- | -------- |
 | `AutoApply.exe` won't start (missing DLL) | The target machine may lack the Visual C++ Redistributable. Install [vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe) on the target machine, or bundle the DLLs with the build. |
-| Portable browser not found | Check that `AA_BROWSER_BINARY_PATH` points to the correct `chrome.exe` or `firefox.exe`. The path must be absolute on the USB drive (the launch script handles this automatically). |
-| AA still writes to `%APPDATA%` | Ensure `_redirect_caches_to_app_root()` is called before any other imports in `main.py`. Some libraries cache aggressively and must be intercepted before they touch the filesystem. |
+| Portable browser not found | Check that `AA_BROWSER_BINARY_PATH` points to the correct `chrome.exe` or `firefox.exe`, and verify with `--check-policy` that host policy has not locked `allow_custom_browser_binaries` to `false`. |
+| AA writes outside the USB folder | Check `--check-config` to verify `Data directory` points to `<drive>/data`, and verify `AA_DATA_DIR`, `AA_BROWSER_PROFILE_DIR`, `AA_TEMP_DIR`, and `SE_CACHE_PATH` are set in `launch_portable.bat`. |
 | Build is too large (>500 MB) | Remove optional browsers (Firefox, Playwright), exclude `spacy`, and use `upx=True` (already enabled) to compress the executable. |
-| `--verify-portable` reports a file leak | Check that the environment variables in the launch script are all set correctly. If a specific library is leaking, add its cache path to the `setdefault` block in `_redirect_caches_to_app_root()`. |
 
 ---
 

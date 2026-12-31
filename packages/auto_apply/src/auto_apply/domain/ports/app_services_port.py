@@ -24,6 +24,7 @@ from auto_apply.domain.models.lifecycle import (
     UninstallPlan,
     UninstallReport,
 )
+from auto_apply.domain.models.policy import AdminPolicy
 from auto_apply.domain.models.profile import UserProfile
 from auto_apply.domain.models.search_query import (
     AutomationPlatformOffer,
@@ -338,6 +339,10 @@ class AppServices(Protocol):
         master_password: str | None = None,
     ) -> ProfileRepositoryPort:
         """Build or re-open the profile repository with an optional master password."""
+        ...
+
+    def get_recommended_policy(self) -> AdminPolicy | None:
+        """Return the active recommended-tier policy suggestions, if any."""
         ...
 
     def build_registry(self, profile: UserProfile) -> RegistryPort:

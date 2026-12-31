@@ -88,6 +88,9 @@ from auto_apply.domain.services.autonomy_policy import (
     apply_autonomy,
     autonomy_enabled_for_profile,
 )
+from auto_apply.domain.services.profile_seeding import (
+    apply_recommended_defaults_to_profile,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -382,6 +385,7 @@ class CLIStartup:
                 new_path = run_profile_wizard(
                     self.repo.storage_dir,
                     save=self.repo.save_profile,
+                    recommended_policy=self._services.get_recommended_policy(),
                 )
                 if new_path is not None:
                     # Load the newly created profile immediately
@@ -557,6 +561,10 @@ class CLIStartup:
             if not default:
                 return None
 
+            default = apply_recommended_defaults_to_profile(
+                default,
+                self._services.get_recommended_policy(),
+            )
             default.profile_name = name
 
             if resume_path:

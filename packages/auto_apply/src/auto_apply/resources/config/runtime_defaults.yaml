@@ -110,9 +110,9 @@ settle_max_s: 0.8                  # ↓ 1.5 → 0.8
 enable_research_collection: true
 enable_company_batching: true
 company_batch_threshold: 3
-# "live_browser" | "static_fetch" | "auto"
+# "live_browser" | "static_fetch"
 discovery_strategy: live_browser
-# "math" | "dom" | "aom" | "heuristic" | "auto"
+# "math" | "dom" | "auto"
 perception_strategy: math
 # Who reads search-results pages: "pagecomp" (the page-comprehension library;
 # the math reader answers when pagecomp cannot read a page) or "legacy" (the
@@ -361,6 +361,8 @@ gpt4all:
   temperature: 0.7
   # Inference device. "cpu" always works; "gpu" requires CUDA/Metal.
   device: "cpu"
+  # Optional custom directory for local model weights ("" = active data cache).
+  models_dir: ""
 
 # ─── pagecomp access (S3) and transitions (S5) ──────────────────────────────
 # Read by the PagecompAccess adapter (adapters/secondary/perception/
@@ -397,6 +399,10 @@ comprehension_transitions:
   # Error template similarity threshold tau for learned error nodes (ALG-001 Ruzicka).
   error_skeleton_tau: 0.7
 
+# ─── Developer diagnostics ───────────────────────────────────────────────────
+developer:
+  audit_discovery: false
+
 # ─── Network egress & robots compliance ──────────────────────────────────────
 egress:
   # Four-mode robots policy: "compliant" (default) | "respectful" | "user-directed" | "custom".
@@ -406,6 +412,7 @@ egress:
 policy:
   allowed_domains: []
   blocked_domains: []
+  blocked_tools: []
   allow_environment_overrides: true
   allow_custom_browser_binaries: true
   allow_debug_unredacted_console: false

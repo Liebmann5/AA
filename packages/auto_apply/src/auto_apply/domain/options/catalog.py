@@ -72,10 +72,14 @@ _SELENIUM_CREATE_EP: str = (
     "auto_apply.adapters.secondary.browser.selenium_provider:SeleniumProvider.create"
 )
 _CLI_VALIDATE_EP: str = (
-    "auto_apply.adapters.primary.cli.plan_screen:validate_cli_flags_or_report"
+    "auto_apply.infrastructure.policy_bootstrap:PolicyBootstrapService.bootstrap"
 )
 _SETUP_LOG_EP: str = (
     "auto_apply.infrastructure.logging_setup:setup_logging"
+)
+_AUDITOR_CFG_EP: str = (
+    "auto_apply.application.services.auditing.discovery_math_auditor:"
+    "DiscoveryMathAuditor.configure"
 )
 
 EXTERNAL_PROVIDER_CATALOG: tuple[ExternalProviderSpec, ...] = (
@@ -263,6 +267,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         min_value=5,
         max_value=300,
         unit="s",
+        status="planned",
+        planned_owner="Typed LaunchSpec browser timeout split",
     ),
     OptionSpec(
         key="js_handle_timeout_ms",
@@ -519,14 +525,11 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         value_kind="bool",
         default=True,
         default_safety_reason=(
-            "Keeps human-paced interaction behaviour enabled in profile settings so "
-            "form interactions avoid machine-speed bursts by default."
+            "Permits standard browser-driver selection including optional stealth "
+            "Chromium drivers on personal setups; administrators block the stealth "
+            "driver via blocked_tools=['undetected_chromedriver']."
         ),
         scope="profile",
-        lockable=True,
-        lock_kind="exact",
-        policy_key="force_humanization",
-        enforcement_points=(_RESOLVER_EP, _ENFORCE_EP, _REG_RUNTIME_EP),
         include_in_runtime_defaults=False,
     ),
     OptionSpec(
@@ -673,7 +676,7 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
             "Uses a real browser for discovery so client-rendered job boards are "
             "observed accurately rather than failing on incomplete static HTML."
         ),
-        choices=("live_browser", "static_fetch", "auto"),
+        choices=("live_browser", "static_fetch"),
     ),
     OptionSpec(
         key="perception_strategy",
@@ -683,7 +686,7 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
             "Defaults to deterministic geometric and structural DOM perception with "
             "zero external API calls and predictable worst-case memory use."
         ),
-        choices=("math", "dom", "aom", "heuristic", "auto"),
+        choices=("math", "dom", "auto"),
     ),
     OptionSpec(
         key="serp_reader",
@@ -704,6 +707,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
             "Records PII-scrubbed local diagnostic logs so the user can audit every "
             "action taken during a session without sending telemetry off-device."
         ),
+        status="planned",
+        planned_owner="Session log lifecycle and vault footprint manager",
     ),
     OptionSpec(
         key="log_retention_days",
@@ -715,6 +720,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         ),
         min_value=1,
         unit="days",
+        status="planned",
+        planned_owner="Session log retention sweeper",
     ),
     OptionSpec(
         key="page_copy_keep_days",
@@ -1350,15 +1357,13 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         value_kind="int",
         default=400,
         default_safety_reason=(
-            "Inserts a 400 ms baseline delay between form field interactions and "
-            "honours any stricter policy minimum-delay floor."
+            "Inserts a 400 ms baseline delay between form field interactions once "
+            "connected to the unified form-engine pacing profile."
         ),
-        lockable=True,
-        lock_kind="floor",
-        policy_key="min_action_delay_seconds",
-        enforcement_points=(_RESOLVER_EP, _ENFORCE_EP, _TIMING_SEED_EP),
         min_value=0,
         unit="ms",
+        status="planned",
+        planned_owner="Unified form-engine action pacing",
     ),
     OptionSpec(
         key="applications.macro_pause_min_seconds",
@@ -1370,6 +1375,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         ),
         min_value=0.0,
         unit="s",
+        status="planned",
+        planned_owner="Unified form-engine typing and section cadence",
     ),
     OptionSpec(
         key="applications.macro_pause_max_seconds",
@@ -1381,6 +1388,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         ),
         min_value=0.1,
         unit="s",
+        status="planned",
+        planned_owner="Unified form-engine typing and section cadence",
     ),
     OptionSpec(
         key="applications.micro_delay_peak_ms",
@@ -1404,6 +1413,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         min_value=10,
         max_value=300,
         unit="wpm",
+        status="planned",
+        planned_owner="Unified form-engine typing and section cadence",
     ),
     OptionSpec(
         key="applications.typing_jitter_fraction",
@@ -1415,6 +1426,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         ),
         min_value=0.0,
         max_value=1.0,
+        status="planned",
+        planned_owner="Unified form-engine typing and section cadence",
     ),
     OptionSpec(
         key="applications.thinking_pause_probability",
@@ -1426,6 +1439,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         ),
         min_value=0.0,
         max_value=1.0,
+        status="planned",
+        planned_owner="Unified form-engine typing and section cadence",
     ),
     OptionSpec(
         key="applications.thinking_pause_min",
@@ -1437,6 +1452,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         ),
         min_value=0.0,
         unit="s",
+        status="planned",
+        planned_owner="Unified form-engine typing and section cadence",
     ),
     OptionSpec(
         key="applications.thinking_pause_max",
@@ -1448,6 +1465,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         ),
         min_value=0.0,
         unit="s",
+        status="planned",
+        planned_owner="Unified form-engine typing and section cadence",
     ),
     # ── Storage ──────────────────────────────────────────────────────────────
     OptionSpec(
@@ -1510,6 +1529,16 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         default_safety_reason=(
             "Defaults local model execution to CPU so machines without discrete GPUs "
             "or proprietary CUDA drivers never crash during initialization."
+        ),
+        audience="advanced",
+    ),
+    OptionSpec(
+        key="gpt4all.models_dir",
+        value_kind="str",
+        default="",
+        default_safety_reason=(
+            "Stores optional local language-model weights inside the active data "
+            "folder cache by default unless overridden to a shared offline directory."
         ),
         audience="advanced",
     ),
@@ -1625,6 +1654,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         ),
         audience="advanced",
         min_value=1,
+        status="planned",
+        planned_owner="Pagecomp transition settle wiring",
     ),
     OptionSpec(
         key="comprehension_transitions.settle_t_max_s",
@@ -1637,6 +1668,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         audience="advanced",
         min_value=0.5,
         unit="s",
+        status="planned",
+        planned_owner="Pagecomp transition settle wiring",
     ),
     OptionSpec(
         key="comprehension_transitions.new_windows_per_action",
@@ -1648,6 +1681,8 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         ),
         audience="advanced",
         min_value=1,
+        status="planned",
+        planned_owner="Pagecomp popup budget wiring",
     ),
     OptionSpec(
         key="comprehension_transitions.error_skeleton_tau",
@@ -1660,6 +1695,24 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         audience="advanced",
         min_value=0.1,
         max_value=1.0,
+        status="planned",
+        planned_owner="Pagecomp error skeleton threshold wiring",
+    ),
+    # ── Developer diagnostics ────────────────────────────────────────────────
+    OptionSpec(
+        key="developer.audit_discovery",
+        value_kind="bool",
+        default=False,
+        default_safety_reason=(
+            "Disables verbose per-query discovery math audit JSONL dumps by default "
+            "so normal runs avoid extra disk writes and query-term artifacts."
+        ),
+        scope="session",
+        audience="advanced",
+        lockable=True,
+        lock_kind="exact",
+        policy_key="allow_audit_discovery",
+        enforcement_points=(_RESOLVER_EP, _AUDITOR_CFG_EP),
     ),
     # ── Egress & robots compliance ───────────────────────────────────────────
     OptionSpec(
@@ -1709,6 +1762,21 @@ OPTION_CATALOG: tuple[OptionSpec, ...] = (
         lock_kind="blocklist",
         policy_key="blocked_domains",
         enforcement_points=(_RESOLVER_EP, _GUARD_NAV_EP),
+    ),
+    OptionSpec(
+        key="policy.blocked_tools",
+        value_kind="list_str",
+        default=(),
+        default_safety_reason=(
+            "Blocks zero optional drivers or language tools by default while allowing "
+            "mandatory OS policy to prohibit stealth drivers, frameworks, or local models."
+        ),
+        scope="device",
+        audience="policy",
+        lockable=True,
+        lock_kind="blocklist",
+        policy_key="blocked_tools",
+        enforcement_points=(_RESOLVER_EP, _REG_TOOLS_EP, _ENFORCE_EP, _POLICY_TOOL_EP),
     ),
     OptionSpec(
         key="policy.allow_environment_overrides",

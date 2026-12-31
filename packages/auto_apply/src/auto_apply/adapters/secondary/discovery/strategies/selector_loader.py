@@ -34,7 +34,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from auto_apply.domain.config import USER_DATA_DIR
+import auto_apply.domain.config as _domain_config
 
 logger = logging.getLogger(__name__)
 
@@ -49,8 +49,18 @@ _BUNDLED_DIR: Path = (
     / "engines"
 )
 
-# Path where users may place overriding YAML files.
-_USER_OVERRIDE_DIR: Path = USER_DATA_DIR / "engines"
+
+def _default_user_override_dir() -> Path:
+    override = globals().get("_USER_OVERRIDE_DIR")
+    if isinstance(override, Path):
+        return override
+    return _domain_config.USER_DATA_DIR / "engines"
+
+
+def __getattr__(name: str) -> Any:
+    if name == "_USER_OVERRIDE_DIR":
+        return _default_user_override_dir()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 try:
     import yaml as _yaml
@@ -85,7 +95,11 @@ class SelectorLoader:
         user_override_dir: Path | None = None,
     ) -> None:
         self._bundled_dir = bundled_dir or _BUNDLED_DIR
-        self._user_override_dir = user_override_dir or _USER_OVERRIDE_DIR
+        self._user_override_dir = (
+            user_override_dir
+            if user_override_dir is not None
+            else _default_user_override_dir()
+        )
         self._cache: dict[str, dict[str, Any]] = {}
 
     @property

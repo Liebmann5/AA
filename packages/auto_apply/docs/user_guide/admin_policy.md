@@ -2,105 +2,146 @@
 title: "Admin Policy"
 status: reviewed
 last_verified: 2026-12-25
-verified_against: "domain/options/catalog.py, domain/models/policy.py, infrastructure/policy_resolver.py, application/services/policy_guard.py"
+verified_against: "domain/options/catalog.py, domain/options/policy_validator.py, domain/options/policy_templates.py, adapters/secondary/security/os_policy_sources.py, infrastructure/policy_bootstrap.py, infrastructure/policy_resolver.py"
 audience: users
 ---
 
 # Admin Policy
 
-An **Admin Policy** lets a device owner or administrator configure constraints
-on AutoApply's behaviour through `aa_policy.json` in the application folder.
+An **Admin Policy** lets an institutional administrator or device owner govern
+AutoApply's behaviour across two distinct tiers:
+
+1. **Mandatory (`enforcement_tier: "mandatory"`):** Enforced locks loaded from
+   an operating-system-protected policy store (or an application-folder
+   `aa_policy.json` verified at load time to be modifiable only by
+   administrators/root). Mandatory locks clamp conflicting stored settings in
+   memory without altering user files on disk and refuse conflicting explicit
+   CLI flags with exit code **`78`**.
+2. **Recommended (`enforcement_tier: "recommended"`):** Organisation-suggested
+   defaults loaded from recommended stores or user-writable `aa_policy.json`
+   files. Recommended policies **never lock** UI controls, never clamp an
+   existing user profile's chosen settings, and seed initial defaults when a
+   new profile is created (`Suggested by your organisation (..., editable)`).
 
 ---
 
-## How it works
+## Precedence and startup order
 
-The policy file is called `aa_policy.json`. AutoApply looks for it in its
-**application directory**. If the file exists, AutoApply reads it at startup
-and resolves it through `PolicyResolver` alongside `OPTION_CATALOG` defaults,
-stored profile settings, environment-variable requests, explicit command-line
-requests, and low-resource hardware safety caps:
+AutoApply resolves mandatory OS policy and install trust tier **first** at
+startup — before logging is configured, before directories are created, and
+before any profile loads — so locks such as `allow_environment_overrides: false`
+and `allow_debug_unredacted_console: false` govern the process from its first
+action (`--uninstall` and `--check-policy` always run first so a broken policy
+never traps a machine):
 
 ```
 Low-Resource Hardware Safety Caps
     ↑
-Active Policy Locks (aa_policy.json)
+Mandatory OS Policy Locks     (HKLM / Managed Preferences / /Library/Application Support / /etc / admin-only aa_policy.json)
     ↑
-Explicit CLI Option Requests  (refused with exit code 78 on lock conflict)
+Explicit CLI Option Requests  (refused with exit code 78 on mandatory lock conflict)
     ↑
-Environment Option Requests   (gated by allow_environment_overrides)
+Environment Option Requests   (gated by allow_environment_overrides; default false on OS_ENFORCED)
     ↑
-Stored Profile Settings       (clamped in memory; profile file on disk untouched)
+Stored Profile Settings       (clamped in memory by mandatory locks; disk file untouched)
+    ↑
+Recommended Policy Defaults   (seeds new profiles and unset options; never locks or overrides existing profiles)
     ↑
 OptionCatalog / Runtime Defaults (safest choice labelled "(default)")
 ```
 
-!!! important
-    `aa_policy.json` in the application folder is **not** protected by an
-    operating-system kernel policy store. On user-writable installations (such
-    as `~/.auto_apply`, a source checkout, or a USB drive), the user can edit
-    or remove files inside the application folder. AutoApply therefore records
-    this file's provenance source honestly as
-    `"app_folder_policy_file_unprotected"` and never claims OS-enforced tamper
-    resistance for it.
+---
+
+## 1. Policy stores by operating system
+
+AutoApply checks permissions and ownership **at load time** rather than
+trusting a path by name alone. A policy file cannot elevate its own authority:
+`policy_source` and `enforcement_tier` inside a file are ignored and stamped by
+the loader from verified OS evidence.
+
+### Mandatory stores (fail-closed, exit code `78` if malformed or unsafe)
+
+| Platform | Store location | Load-time protection check |
+| --- | --- | --- |
+| **Windows** | `HKLM\SOFTWARE\Policies\AutoApply` | Standard users lack write access to `HKLM\SOFTWARE\Policies` by Windows kernel ACLs (`winreg`) |
+| **macOS (MDM)** | `/Library/Managed Preferences/org.autoapply.AutoApply.plist` | Verified `uid == 0`, `(st_mode & 0o022) == 0`, and no non-root symlinks along the path (`plistlib`) |
+| **macOS (local non-MDM)** | `/Library/Application Support/AutoApply/policies/policies.json` | Lasting local store for Macs not enrolled in MDM (macOS clears `/Library/Managed Preferences` on reboot without MDM); verified `uid == 0`, `(st_mode & 0o022) == 0`, and no non-root symlinks |
+| **Linux** | `/etc/auto_apply/policies/policies.json` | Verified `uid == 0`, `(st_mode & 0o022) == 0`, no non-root symlinks anywhere along `/etc/auto_apply/policies/policies.json`, and rejected if a `system.posix_acl_access` extended attribute carries a group/ACL write mask |
+| **All platforms (hardened app folder)** | `<APP_ROOT>/aa_policy.json` | Treated as `mandatory` (`app_folder_policy_file_admin_protected`) **only** when both `aa_policy.json` and `<APP_ROOT>` pass load-time admin/root-only DACL / POSIX ownership checks |
+
+!!! note "Platform ACL check scope"
+    On Linux, AutoApply inspects `system.posix_acl_access` extended attributes
+    so `setfacl` write grants on a `0644` file are refused with exit code `78`.
+    On macOS, Python's standard library does not expose Darwin extended security
+    ACLs (`chmod +a`), so administrators should manage macOS mandatory stores
+    through standard `root:wheel` POSIX modes (`0755` directories, `0644` files)
+    or MDM profiles.
+
+### Recommended stores (never lock; malformed files warn without bricking startup)
+
+- **Windows shared recommended file:** `C:\ProgramData\AutoApply\aa_policy.json`
+  — accepted **only** when the file and folder are administrator-only modifiable
+  (because standard Windows users can create folders under `C:\ProgramData` by
+  default; a user-writable file there is rejected as untrusted so one user on a
+  shared PC cannot plant defaults for others).
+- **User-writable application-folder file:** `<APP_ROOT>/aa_policy.json` when
+  the application folder is writable by standard users (source checkout,
+  `~/.auto_apply`, or USB drive). AutoApply demotes it to `recommended`
+  (`app_folder_policy_file_unprotected`) and prints a plain startup notice so an
+  administrator immediately sees that user-writable permissions prevent
+  mandatory enforcement.
 
 ---
 
-## 1. Creating the policy file
+## 2. Generated administrative templates
 
-AA includes a template generator to help you create a policy from scratch:
+AutoApply ships deterministic policy templates generated directly from
+`OPTION_CATALOG` under `src/auto_apply/resources/policy_templates/`:
 
-```bash
-python -m auto_apply --create-policy
-```
+- `policies.schema.json` — JSON Schema Draft 2020-12 validating Linux/macOS/JSON
+  policies (`additionalProperties: false` by default).
+- `AutoApply.admx` and `en-US/AutoApply.adml` — Windows Group Policy templates
+  targeting `SOFTWARE\Policies\AutoApply`.
+- `org.autoapply.AutoApply.mobileconfig` — macOS Configuration Profile for MDM
+  deployment targeting `org.autoapply.AutoApply`.
 
-This writes `aa_policy.json` to the current directory with every available
-field documented. You can also create the file manually — it's plain JSON.
-
-### Where to place the file
-
-| Installation type | Policy location |
-| ----------------- | --------------- |
-| Portable (USB)    | Next to `AutoApply.exe` |
-| pip install       | The folder where `auto_apply` is installed (typically `site-packages/auto_apply/`) |
-| From source       | The repository root |
-
-AA also checks the directory containing the profile file, but the primary
-location is the application directory. To be safe, place the policy in both
-locations if you are unsure.
+Only **active** enforced locks are exposed as Group Policy / MDM controls;
+planned locks are excluded from GPO/MDM templates until their runtime gates
+ship.
 
 ---
 
-## 2. Policy fields and safest defaults
+## 3. Policy fields and safest defaults
 
-All fields are optional (`null (default)` means no policy lock is active, so
-the safest catalog default or user preference applies):
+All fields are optional (`null (default)` means no policy lock is active):
 
 | Policy field | Affected option(s) & catalog default | Enforcement semantics |
 | --- | --- | --- |
-| `allowed_browsers` | `preferred_browser_order`: `['chrome', 'firefox', 'edge', 'safari'] (default)` | Filters candidate browsers to the allowlist |
-| `blocked_tools` | `framework_order`: `['playwright', 'selenium', 'camoufox'] (default)` (plus optional tools such as `gpt4all`, `undetected_chromedriver`) | Purges blocked tools and skips adapter construction (`None`) |
+| `allowed_browsers` | `preferred_browser_order`: `['chrome', 'firefox', 'edge', 'safari'] (default)` | Filters candidate browsers to the allowlist (`chrome`, `chromium`, `edge`, `firefox`, `safari`, `webkit`) |
+| `blocked_tools` | `policy.blocked_tools`: `[] (default)`, `framework_order`: `['playwright', 'selenium', 'camoufox'] (default)` | Blocks validated optional drivers, frameworks, or local models (`camoufox`, `gpt4all`, `playwright`, `selenium`, `spacy`, `undetected_chromedriver`) and skips adapter construction |
 | `max_applications_per_session` | `max_applications_per_session`: `25 (default)` | Ceiling on applications per session (`0` blocks all applications) |
 | `daily_application_limit` | `daily_application_limit`: `50 (default)` | Ceiling on applications per local calendar day (`0` blocks all applications) |
 | `force_headless` | `headless_mode`: `False (default)` | Exact lock to `True` when set |
-| `force_humanization` | `enable_human_timing`: `True (default)`, `enable_behavior_humanization`: `True (default)` | Forces human timing on and clamps `motion.profile: "instant"` to `"human" (default)` |
+| `force_humanization` | `enable_human_timing`: `True (default)`, `motion.profile`: `human (default)` | Forces human timing on and clamps `motion.profile: "instant"` to `"human" (default)`. **Never** enables `enable_behavior_humanization` (stealth driver); use `blocked_tools: ["undetected_chromedriver"]` to prohibit stealth drivers |
 | `motion_profile` | `motion.profile`: `human (default)` | Exact lock (`"human"`, `"careful"`, or `"instant"`); clears custom `motion_overrides` |
-| `force_respect_robots_txt` | `respect_robots_txt`: `True (default)` (`[PLANNED]` unified four-mode `robots.txt` gate) | `[PLANNED]` Recorded under `planned=[...]` until the unified `robots.txt` gate ships |
-| `robots_mode` | `egress.robots_mode`: `compliant (default)` (`[PLANNED]` unified four-mode `robots.txt` gate) | `[PLANNED]` Exact lock on robots compliance mode once the unified gate ships |
-| `min_action_delay_seconds` | `min_action_delay_ms`: `500 (default)` (`800` on low-resource hosts), `applications.inter_action_delay_ms`: `400 (default)` | Enforces millisecond delay floor across page actions and interaction timing |
-| `search_platforms` | `discovery.ats_platforms`: `[] (default)` | Locks site-restricted hiring platforms |
-| `allowed_domains` / `blocked_domains` | `policy.allowed_domains`: `[] (default)`, `policy.blocked_domains`: `[] (default)` | Checked synchronously by `RuntimePolicyGuard.check_navigation_url` before every page request and on the landed host after redirects or newly opened tabs (`blocked_domains` evaluated first; refused navigations log plainly and record as skips) |
+| `min_action_delay_seconds` | `min_action_delay_ms`: `500 (default)` (`800` on low-resource hosts) | Enforces millisecond delay floor across page actions and settle pauses |
+| `search_platforms` | `discovery.ats_platforms`: `[] (default)` | Locks site-restricted hiring platforms to verified automatable platforms (`ashby`, `greenhouse`, `jobvite`, `lever`, `smartrecruiters`, `workable`, `workday`); unknown or unverified names refuse with exit code `78` |
+| `allowed_domains` / `blocked_domains` | `policy.allowed_domains`: `[] (default)`, `policy.blocked_domains`: `[] (default)` | Bare hostnames or IP addresses only (e.g. `"lever.co"`, which matches `lever.co` and all subdomains such as `jobs.lever.co`; wildcards like `"*.lever.co"` or URLs like `"https://lever.co/jobs"` refuse with exit code `78`). Checked synchronously by `RuntimePolicyGuard.check_navigation_url` before every page request and on the landed host after redirects or newly opened tabs (`blocked_domains` evaluated first) |
 | `disable_research_collection` | `enable_research_collection`: `True (default)` (consent prompt offered; collection itself is off until consent) | Permanently disables research offer and constructs `NullResearchObserver` |
-| `allow_environment_overrides` | `policy.allow_environment_overrides`: `True (default)` | When `false`, ignores `AA_*` overrides across resolution, browser launch, and synced-folder checks (preserving `AA_SCREEN_READER` accessibility hints unless locked) |
-| `allow_custom_browser_binaries` | `policy.allow_custom_browser_binaries`: `True (default)` | When `false`, blocks custom browser/driver binaries and ignores `AA_BROWSER_BINARY_PATH`, `AA_FIREFOX_BINARY_PATH`, and `AA_CHROMEDRIVER_PATH` across detection and launch |
+| `allow_environment_overrides` | `policy.allow_environment_overrides`: `False (default)` on `OS_ENFORCED`, `True (default)` elsewhere | When `false`, ignores `AA_*` / `GPT4ALL_MODELS_DIR` / `AUDIT_DISCOVERY` environment overrides and refuses `--portable` with exit code `78` (preserving `AA_SCREEN_READER` accessibility hints) |
+| `allow_custom_browser_binaries` | `policy.allow_custom_browser_binaries`: `False (default)` on `OS_ENFORCED`, `True (default)` elsewhere | When `false`, blocks custom browser/driver binaries across detection and launch |
 | `allow_debug_unredacted_console` | `policy.allow_debug_unredacted_console`: `False (default)` | Keeps personal-data scrubbing active on terminal output and refuses `--debug` when `false` |
 | `allow_plaintext_export` | `policy.allow_plaintext_export`: `True (default)` | When `false`, GUI (`File -> Export Profile…`), CLI, and `ProfileRepository` refuse unencrypted profile exports before creating directories or writing files |
-| `max_external_spending_cap_usd` | `providers.max_spending_cap_usd`: `0.0 (default)` (`[PLANNED]` external provider transport layer; `providers.<id>.enabled`: `False (default)`, `spending_cap_usd`: `0.0 (default)`) | `[PLANNED]` Ceiling on optional outside API spend in USD once outside provider transport ships |
+| `allow_audit_discovery` | `developer.audit_discovery`: `False (default)` | Controls per-query discovery math audit JSONL output |
+| `allow_unknown_future_keys` | `False (default)` (policy meta-field) | When `false`, unknown keys in a mandatory policy store refuse startup with exit code `78`; when `true`, unknown keys are skipped and listed as `IGNORED_UNKNOWN` in `--check-policy` |
+| `force_respect_robots_txt` | `respect_robots_txt`: `True (default)` (`[PLANNED]` unified four-mode `robots.txt` gate) | `[PLANNED]` Reported under `planned=[...]` until the unified `robots.txt` gate ships |
+| `robots_mode` | `egress.robots_mode`: `compliant (default)` (`[PLANNED]` unified four-mode `robots.txt` gate) | `[PLANNED]` Exact lock on robots compliance mode once the unified gate ships |
+| `max_external_spending_cap_usd` | `providers.max_spending_cap_usd`: `0.0 (default)` (`[PLANNED]` external provider transport layer) | `[PLANNED]` Ceiling on optional outside API spend in USD once outside provider transport ships |
+
+### Example mandatory policy (`/etc/auto_apply/policies/policies.json`)
 
 ```json
 {
-  "_comment": "AA Admin Policy — set fields you want to lock. null = user controlled.",
-  
   "allowed_browsers": ["firefox", "chrome"],
   "blocked_tools": ["undetected_chromedriver"],
   "max_applications_per_session": 25,
@@ -110,340 +151,106 @@ the safest catalog default or user preference applies):
   "min_action_delay_seconds": 2.0,
   "motion_profile": "careful",
   "blocked_domains": ["example.com"],
+  "allow_environment_overrides": false,
+  "allow_custom_browser_binaries": false,
   "allow_plaintext_export": false,
-  "disable_research_collection": true,
-  "config_overrides": {
-    "log_retention_days": 7
-  }
-}
-```
-
-### `allowed_browsers`
-
-A list of browser names that users are permitted to use. If your organisation
-only supports Firefox and Chrome, set:
-
-```json
-"allowed_browsers": ["firefox", "chrome"]
-```
-
-Users who prefer Edge or Safari will be silently redirected to the first
-allowed browser that is installed. If no allowed browser is installed, AA
-will not start and will display a clear error message.
-
-If you omit this field (or set it to `null`), all browsers are allowed.
-
-### `blocked_tools`
-
-A list of tool names that are prohibited. For example, to prevent the use of
-`undetected-chromedriver`:
-
-```json
-"blocked_tools": ["undetected_chromedriver"]
-```
-
-AA checks this list against its detected capabilities at startup. Blocked
-tools are removed from the available list before any browser selection
-happens.
-
-### `max_applications_per_session`
-
-A hard cap on the number of job applications AA will submit in one session.
-This protects your network from excessive traffic and prevents users from
-running AA unattended for days.
-
-```json
-"max_applications_per_session": 50
-```
-
-If the user has a lower limit in their profile, the lower value is used.
-The admin cap is a ceiling, not a floor.
-
-### `force_headless`
-
-If `true`, the browser window is always hidden, regardless of the user's
-preference. This is essential on shared computers where visible browser
-windows would disrupt other users.
-
-```json
-"force_headless": true
-```
-
-### `force_humanization`
-
-If `true`, human‑behaviour simulation (random delays, mouse movements) is
-always enabled. This prevents users from running AA at aggressive speeds that
-could trigger bot detection and get your institution's IP address flagged.
-
-```json
-"force_humanization": true
-```
-
-### `motion_profile`
-
-Locks the pointer/scroll behaviour profile — how human AA's movements look —
-to one of the three named profiles:
-
-```json
-"motion_profile": "careful"
-```
-
-- `"human"` — natural pacing (the default)
-- `"careful"` — slower, hardest to detect
-- `"instant"` — no human pacing (tests only)
-
-The user's choice (Settings → Browser Engine, or `app_config.motion_profile`
-in the profile) is overridden, and so are any per-value
-`app_config.motion_overrides`; the settings UI shows the field as locked
-(disabled, with a lock icon); an unknown name is refused at startup with the
-allowed names listed. Prefer this field-level lock over replacing the whole
-`motion` section via `config_overrides` — and if both are set, the named
-field wins.
-
-### `force_respect_robots_txt`
-
-**Status:** `[PLANNED]` (unified four-mode `robots.txt` gate; see also `robots_mode`).
-
-`force_respect_robots_txt` and `robots_mode` are accepted by the policy schema
-and resolved into option provenance, but runtime `robots.txt` fetching and
-navigation gating are `[PLANNED]` and not yet active. When set today, they are
-reported under `AdminPolicy`'s `planned=[...]` summary rather than `active=[...]`.
-
-### `allowed_domains` and `blocked_domains`
-
-Restricts which web hosts AutoApply's browser may open (`[] (default)` means no
-domain lock):
-
-```json
-"blocked_domains": ["lever.co"],
-"allowed_domains": ["greenhouse.io", "workable.com"]
-```
-
-`RuntimePolicyGuard.check_navigation_url` checks every navigation **before** any
-page request is sent and checks the **landed host** again after HTTP/script
-redirects or newly opened browser tabs (`blocked_domains` is evaluated before
-`allowed_domains`, and subdomain suffix matching applies). Refused navigations
-are logged plainly (`Policy domain rule refused navigation | url=... host=... rule=...`)
-and recorded as skips rather than crashes.
-
-### `allow_plaintext_export`
-
-Controls whether profiles can be exported as unencrypted JSON (`true (default)`):
-
-```json
-"allow_plaintext_export": false
-```
-
-When set to `false`, GUI profile export (`File -> Export Profile…`), CLI
-profile export, and `ProfileRepository.export_profile` refuse before creating
-export directories or writing any file, telling the user why in plain words.
-
-### `max_external_spending_cap_usd`
-
-**Status:** `[PLANNED]` (external provider transport layer).
-
-```json
-"max_external_spending_cap_usd": 0.0
-```
-
-Caps spending across optional outside APIs (`0.0 (default)`). Because no
-outside paid provider adapter is active yet, setting this field is recorded
-under `planned=[...]` until external provider transport ships.
-
-### `min_action_delay_seconds`
-
-A minimum delay (in seconds) between browser actions. This sets a floor on
-how fast AA can operate — users can set a longer delay, but never a shorter
-one.
-
-```json
-"min_action_delay_seconds": 2.0
-```
-
-### `disable_research_collection`
-
-If `true`, the research data collection feature is permanently disabled on
-this device, regardless of any user's opt‑in preference. This is for
-institutions that have strict data‑collection policies.
-
-```json
-"disable_research_collection": true
-```
-
-### `config_overrides`
-
-A catch‑all for overriding any key in AA's internal runtime configuration.
-This is an escape hatch for constraints not covered by the explicit fields
-above. Use sparingly — most needs are covered by the named fields.
-
-```json
-"config_overrides": {
-  "log_retention_days": 7,
-  "checkpoint_interval_actions": 10
+  "disable_research_collection": true
 }
 ```
 
 ---
 
-## 3. Protecting the policy file
+## 4. Deploying and protecting a policy store
 
-AA trusts the policy file only if the operating system prevents unauthorised
-users from modifying it. After creating `aa_policy.json`, you must set its
-permissions to **read‑only for standard users**.
+=== "Windows (Registry / Group Policy)"
 
-=== "Windows"
+    Import `AutoApply.admx` and `en-US/AutoApply.adml` into `C:\Windows\PolicyDefinitions`,
+    or write values under `HKLM\SOFTWARE\Policies\AutoApply` from an elevated
+    administrator prompt:
 
-    1. Right‑click `aa_policy.json` → **Properties**.
-    2. Go to the **Security** tab → **Advanced**.
-    3. Disable inheritance and convert inherited permissions to explicit.
-    4. Remove all entries for standard users, or set them to **Read & execute**
-       and **Read** only.
-    5. Ensure the Administrators group retains **Full control**.
-
-    Alternatively, from an elevated command prompt:
-    ```cmd
-    icacls aa_policy.json /inheritance:r /grant:r "Administrators:(F)" /grant:r "SYSTEM:(F)" /grant:r "Users:(R)"
+    ```powershell
+    New-Item -Path "HKLM:\SOFTWARE\Policies\AutoApply" -Force
+    New-ItemProperty -Path "HKLM:\SOFTWARE\Policies\AutoApply" -Name "force_headless" -PropertyType DWord -Value 1 -Force
+    New-ItemProperty -Path "HKLM:\SOFTWARE\Policies\AutoApply" -Name "max_applications_per_session" -PropertyType DWord -Value 15 -Force
     ```
 
-=== "macOS"
+=== "macOS (MDM or root-owned local store)"
+
+    Deploy `org.autoapply.AutoApply.mobileconfig` via MDM, or on an unmanaged
+    shared Mac write the lasting root-owned JSON policy:
 
     ```bash
-    chmod 644 aa_policy.json
-    sudo chown root:admin aa_policy.json
+    sudo mkdir -p "/Library/Application Support/AutoApply/policies"
+    sudo chmod 755 "/Library/Application Support/AutoApply" "/Library/Application Support/AutoApply/policies"
+    sudo chown root:wheel "/Library/Application Support/AutoApply/policies/policies.json"
+    sudo chmod 644 "/Library/Application Support/AutoApply/policies/policies.json"
     ```
-
-    This makes the file readable by everyone but writable only by root.
 
 === "Linux"
 
     ```bash
-    chmod 644 aa_policy.json
-    sudo chown root:root aa_policy.json
+    sudo mkdir -p /etc/auto_apply/policies
+    sudo chown root:root /etc/auto_apply /etc/auto_apply/policies
+    sudo chmod 755 /etc/auto_apply /etc/auto_apply/policies
+    sudo chown root:root /etc/auto_apply/policies/policies.json
+    sudo chmod 644 /etc/auto_apply/policies/policies.json
     ```
 
-    On systems with SELinux or AppArmor, ensure the policy file has the
-    correct security context for the application to read it.
-
 ---
 
-## 4. Verifying the policy
+## 5. Inspecting and verifying policy (`--check-policy`)
 
-Run AA with the `--check-config` flag to confirm the policy is loaded:
+Run `--check-policy` offline (requires no browser, database, network, or user
+profile, and creates zero directories):
 
 ```bash
-python -m auto_apply --check-config
+python -m auto_apply --check-policy
 ```
 
-`--check-config` reports whether active locks are enforced, only planned locks
-are configured, or no policy is present:
+`--check-policy` prints the verified install trust tier, Python isolated mode,
+active mandatory and recommended policy stores, any unknown or rejected keys,
+and a separate table of active vs planned options with `" (default)"` markers:
 
 ```
- Admin policy      : active (1.0)
+Install Trust Tier: OS_ENFORCED
+Python Isolated Mode (-I): active
+Mandatory OS Policy: active (linux_etc_policies, sha256=...)
 ```
 
-(`Admin policy      : planned-only (1.0)` appears when `aa_policy.json` sets
-only `[PLANNED]` fields such as `force_respect_robots_txt`, `robots_mode`, or
-`max_external_spending_cap_usd`; `Admin policy      : none` appears when no
-constraints are set.) In logs and summaries, `AdminPolicy` lists enforced locks
-under `active=[...]` and planned fields separately under `planned=[...]`.
+Note that `--check-policy` evaluates **pre-profile** defaults plus OS policy and
+environment overrides; to preview the effective plan after merging a specific
+user profile, run `python -m auto_apply --print-plan --profile <name>`.
 
-If the file is present but malformed, AA logs a warning and ignores it
-(users run unrestricted — fail‑safe). Check the log file
-(`~/.auto_apply/logs/app.log`) for details.
+If a mandatory OS policy store has broken JSON/plist syntax, unsafe permissions
+(such as world-writable `0666` or a non-root symlink), invalid value types, or
+unknown keys, `--check-policy` diagnoses the exact store and failure reason
+without marking the broken store applied, and exits with code **`78`**.
 
 ---
 
-## 5. Deployment scenarios
+## 6. Interaction with user profiles and CLI flags
 
-### Library or computer lab
-
-- Place `aa_policy.json` in the AA installation directory.
-- Set permissions as described above so students can't modify it.
-- Use `force_headless: true` so browser windows don't pop up.
-- Use `allowed_browsers` to restrict which browsers are used.
-- Set `disable_research_collection: true` to prevent any data collection.
-
-### Enterprise fleet
-
-- Deploy `aa_policy.json` via Group Policy (Windows), MDM profile (macOS),
-  or configuration management tool (Linux).
-- Combine with a custom PyInstaller build that bundles the policy file inside
-  the executable directory.
-- Use `max_applications_per_session` to prevent network abuse.
-- Use `allow_plaintext_export: false` to prevent unencrypted personal-data exports.
-
-### USB portable drives
-
-- Place `aa_policy.json` in the root of the portable directory (next to
-  `AutoApply.exe`).
-- AA automatically detects and enforces it when running in portable mode.
-- The policy travels with the drive — it's enforced on any computer the
-  drive is plugged into.
-
----
-
-## 6. How the policy interacts with user settings and CLI flags
-
-- **Stored profile settings (clamped in memory, disk untouched):** If a stored
-  profile setting conflicts with an active policy lock, AutoApply clamps the
-  value in memory for the session, leaves the profile JSON file on disk
-  untouched (preserving roaming USB profiles), records per-option provenance,
-  and logs:
-  `Policy lock clamped stored setting | key=<key> stored=<old> effective=<new>`
+- **Stored profile settings (clamped in memory, disk untouched):** Mandatory
+  locks clamp conflicting settings in memory for the session while leaving the
+  stored profile JSON untouched on disk (protecting portable USB profiles used
+  on shared library machines).
+- **Recommended policy settings (editable suggestions):** Never clamp an
+  existing profile and never disable UI controls; settings screens label them
+  `Suggested by your organisation (<source>, editable)`.
 - **Explicit command-line flags (refused with exit code `78`):** If an explicit
-  CLI flag (such as `--platforms` or `--debug`) conflicts with an active policy
-  lock, AutoApply refuses to start rather than silently discarding what you
-  typed on the command line, prints
-  `Refusing run: CLI flag <flag> conflicts with active policy lock <key>=<val>`,
-  and exits with code **`78`**.
-- **Unset policy fields:** If a policy field is absent or `null`, the user's
-  preference or catalog safest default (`"(default)"`) is used.
-- **`config_overrides`:** Merges into the effective configuration dictionary,
-  while named lock fields (such as `force_headless` or `search_platforms`)
-  always outrank `config_overrides`.
-
-The policy is applied once at session startup. Changing the file mid‑session
-has no effect — the user must restart AA.
-
----
-
-## 7. Example: Locking down a library computer
-
-Here is a complete policy for a public library machine:
-
-```json
-{
-  "allowed_browsers": ["firefox"],
-  "max_applications_per_session": 25,
-  "force_headless": true,
-  "force_humanization": true,
-  "min_action_delay_seconds": 3.0,
-  "allow_plaintext_export": false,
-  "disable_research_collection": true,
-  "config_overrides": {
-    "log_retention_days": 3,
-    "enable_company_batching": false
-  }
-}
-```
-
-This policy:
-
-- Only allows Firefox (removes Chrome/Edge).
-- Caps applications at 25 per session.
-- Forces headless operation (no visible windows).
-- Enforces human‑like timing (minimum 3 seconds between actions).
-- Refuses unencrypted plaintext profile exports.
-- Disables research data collection.
-- Keeps logs for only 3 days.
-- Disables company batching (one application at a time — less network load).
+  CLI flag (such as `--platforms`, `--debug`, or `--portable` under
+  `allow_environment_overrides: false`) conflicts with a mandatory lock,
+  AutoApply prints the conflict on `stderr` (and shows a refusal dialog if
+  launched directly from a desktop shortcut without a terminal) and exits with
+  code **`78`**.
 
 ---
 
 ## Next steps
 
-- [Configuration Reference](../getting_started/configuration.md) – the full
-  list of configurable fields.
-- [Deployment Guide](../deployment/index.md) – mass
-  deployment strategies and tools.
-- [FAQ](../faq.md) – answers to common admin policy questions.
+- [Command-Line Reference](../reference/cli.md) — `--check-policy`,
+  `--check-config`, `--print-plan`, and exit codes.
+- [Configuration Reference](../getting_started/configuration.md) — profiles,
+  data folders, and registered environment variables.
+- [Deployment Guide](../deployment/index.md) — shared-device, portable, and
+  container setups.

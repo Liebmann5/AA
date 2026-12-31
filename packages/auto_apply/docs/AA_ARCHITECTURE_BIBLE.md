@@ -1909,8 +1909,8 @@ Use `pydantic.BaseModel` (v2) for every class that satisfies ANY of these:
 | `UIModel` | Dataclass | Yes — add Pydantic |
 | `SessionPlan` | Does not exist yet | Create as Pydantic frozen model |
 | `BehaviorParameters` | Does not exist yet | Create as Pydantic frozen model |
-| `EvasionConfig` | Config object | Yes — add Pydantic validation |
-| `AppSettings` | Thin, unvalidated | Yes — migrate to full Pydantic model |
+| `EvasionConfig` | Retired (`domain/config.py`) | Superseded by `OPTION_CATALOG` and `EffectiveConfig` |
+| `AppSettings` | Retired (`domain/config.py`) | Superseded by pure stdlib `RuntimePaths` and `PolicyResolver` |
 
 ### 23.3 Where Pydantic Must NOT Be Used
 

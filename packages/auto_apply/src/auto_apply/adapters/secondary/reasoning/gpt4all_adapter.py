@@ -54,19 +54,22 @@ class GPT4AllAdapter:
         max_tokens: int = 512,
         temp: float = 0.7,
         device: str = "cpu",
+        model_path: str | None = None,
     ) -> None:
         """Initialize the adapter (model is NOT loaded until first generate() call).
 
         Args:
-            model_name: GGUF filename. Auto-downloaded to ~/.cache/gpt4all/ if absent.
+            model_name: GGUF filename. Auto-downloaded if absent.
             max_tokens: Default token budget for generation calls.
             temp: Sampling temperature. Lower = more deterministic.
             device: Inference device. 'cpu' always works; 'gpu' requires CUDA/Metal.
+            model_path: Optional directory containing local GGUF model weights.
         """
         self._model_name = model_name
         self._max_tokens = max_tokens
         self._temp = temp
         self._device = device
+        self._model_path = model_path
         self._model: Any | None = None
         self._lock = threading.Lock()
         self._load_attempted = False
@@ -132,11 +135,14 @@ class GPT4AllAdapter:
             return False
 
         try:
-            self._model = _GPT4All(
-                model_name=self._model_name,
-                device=self._device,
-                verbose=False,
-            )
+            ctor_kwargs: dict[str, Any] = {
+                "model_name": self._model_name,
+                "device": self._device,
+                "verbose": False,
+            }
+            if self._model_path:
+                ctor_kwargs["model_path"] = self._model_path
+            self._model = _GPT4All(**ctor_kwargs)
             logger.info(
                 "GPT4AllAdapter: model loaded (%s, device=%s)",
                 self._model_name,

@@ -39,6 +39,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import datetime, timezone, tzinfo
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -51,7 +52,7 @@ from auto_apply.application.services.data_processing.checkpoint_manager import (
 from auto_apply.application.services.data_processing.deduplication_manager import (
     DeduplicationManager,
 )
-from auto_apply.domain.config import USER_DATA_DIR
+import auto_apply.domain.config as _domain_config
 from auto_apply.domain.events import Event
 from auto_apply.domain.models.job import Job
 from auto_apply.domain.models.job_key import compute_job_key
@@ -2264,7 +2265,13 @@ class AgentOrchestrator:
             self._session_report.finalize(
                 duration_seconds=self.context.elapsed_seconds()
             )
-            reports_dir = USER_DATA_DIR / "reports"
+            user_data_override = globals().get("USER_DATA_DIR")
+            active_data_dir = (
+                user_data_override
+                if isinstance(user_data_override, Path)
+                else _domain_config.USER_DATA_DIR
+            )
+            reports_dir = active_data_dir / "reports"
             report_path = self._session_report.save(reports_dir)
             logger.info("Session report saved | path=%s", report_path)
         except Exception as exc:
@@ -2291,3 +2298,12 @@ def _task_detail(task: WorkUnit) -> str:
         return ""
     except Exception:
         return ""
+
+
+def __getattr__(name: str) -> Any:
+    if name == "USER_DATA_DIR":
+        override = globals().get("USER_DATA_DIR")
+        if isinstance(override, Path):
+            return override
+        return _domain_config.USER_DATA_DIR
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

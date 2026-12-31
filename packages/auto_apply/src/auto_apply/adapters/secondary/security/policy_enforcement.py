@@ -87,8 +87,8 @@ class PolicyEnforcement:
 
         If no AdminPolicy is active, returns immediately — no-op.
         """
-        if not self._policy.has_any_constraint():
-            logger.debug("PolicyEnforcement: no active admin policy constraints")
+        if not self._policy.is_mandatory or not self._policy.has_any_constraint():
+            logger.debug("PolicyEnforcement: no active mandatory policy constraints")
             return
 
         logger.info("PolicyEnforcement: applying admin policy constraints...")
@@ -257,11 +257,6 @@ class PolicyEnforcement:
             msg = "enable_human_timing forced True by policy"
             self._violations.append(msg)
             logger.warning("PolicyEnforcement: %s", msg)
-        if not self._registry.get_effective_config("enable_behavior_humanization", True):
-            self._registry.apply_config_override("enable_behavior_humanization", True)
-            msg = "enable_behavior_humanization forced True by policy"
-            self._violations.append(msg)
-            logger.warning("PolicyEnforcement: %s", msg)
         motion = dict(self._registry.get_effective_config("motion", {}) or {})
         if motion.get("profile") == "instant":
             motion["profile"] = "human"
@@ -309,13 +304,10 @@ class PolicyEnforcement:
         cur_max = int(self._registry.get_effective_config("max_action_delay_ms", floor_ms))
         if cur_max < floor_ms:
             self._registry.apply_config_override("max_action_delay_ms", floor_ms)
-        apps = dict(self._registry.get_effective_config("applications", {}) or {})
-        if int(apps.get("inter_action_delay_ms", floor_ms)) < floor_ms:
-            apps["inter_action_delay_ms"] = floor_ms
-            self._registry.apply_config_override("applications", apps)
-            msg = f"applications.inter_action_delay_ms raised to {floor_ms} ms by policy floor"
-            self._violations.append(msg)
-            logger.warning("PolicyEnforcement: %s", msg)
+        apps_cfg = dict(self._registry.get_effective_config("applications", {}) or {})
+        if int(apps_cfg.get("inter_action_delay_ms", 400)) < floor_ms:
+            apps_cfg["inter_action_delay_ms"] = floor_ms
+            self._registry.apply_config_override("applications", apps_cfg)
 
     # =========================================================================
     # SUMMARY LOGGING

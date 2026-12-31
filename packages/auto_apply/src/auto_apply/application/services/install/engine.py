@@ -696,7 +696,7 @@ class InstallEngine:
             "export UV_NO_MODIFY_PATH=1\n"
             'export UV_UNMANAGED_INSTALL="$AA_ROOT/uv"\n'
             'export SE_CACHE_PATH="$AA_ROOT/data/cache/selenium"\n'
-            "export SE_AVOID_STATS=1\n"
+            "export SE_AVOID_STATS=true\n"
             'export PLAYWRIGHT_BROWSERS_PATH="$AA_ROOT/data/cache/pw-browsers"\n'
             'export HF_HOME="$AA_ROOT/data/cache/huggingface"\n'
             'export PYTHONPYCACHEPREFIX="$AA_ROOT/data/cache/pycache"\n'
@@ -722,7 +722,7 @@ class InstallEngine:
             b"set \"UV_NO_MODIFY_PATH=1\"\r\n"
             b"set \"UV_UNMANAGED_INSTALL=%AA_ROOT%\\uv\"\r\n"
             b"set \"SE_CACHE_PATH=%AA_ROOT%\\data\\cache\\selenium\"\r\n"
-            b"set \"SE_AVOID_STATS=1\"\r\n"
+            b"set \"SE_AVOID_STATS=true\"\r\n"
             b"set \"PLAYWRIGHT_BROWSERS_PATH=%AA_ROOT%\\data\\cache\\pw-browsers\"\r\n"
             b"set \"HF_HOME=%AA_ROOT%\\data\\cache\\huggingface\"\r\n"
             b"set \"PYTHONPYCACHEPREFIX=%AA_ROOT%\\data\\cache\\pycache\"\r\n"

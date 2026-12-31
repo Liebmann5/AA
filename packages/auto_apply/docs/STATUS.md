@@ -1,8 +1,8 @@
 ---
 title: Project Status
 status: reviewed
-last_verified: 2026-12-25
-verified_against: "suite 3987 passed / 28 skipped / 1 xfailed on Windows; live runs 2026-12-25"
+last_verified: 2026-12-31
+verified_against: "suite 4014 passed / 28 skipped / 1 xfailed on Windows; live runs 2026-12-26"
 audience: everyone
 ---
 
@@ -13,7 +13,7 @@ is asserted here and nowhere else. If another document contradicts this one,
 this one is right and the other is a defect — please
 [report it](https://github.com/Liebmann5/AA/issues/new?template=documentation.yml).
 
-**Last verified:** 2026-12-25 · **Branch:** `work/side-task`
+**Last verified:** 2026-12-31 · **Branch:** `work/side-task`
 
 ---
 
@@ -83,7 +83,7 @@ a defect in that document.**
 | Subsystem | Status | Evidence / boundary |
 | --- | --- | --- |
 | Hexagonal layering | `[LIVE]` | Zero layer or core direct-I/O violations; primary surfaces import only `domain.*` and primary siblings; 12 stdlib-only units pinned for import-level liftability |
-| Declarative option catalog & policy resolver | `[WIRED]` | Pure stdlib `OPTION_CATALOG` with safest-default reasons (`"(default)"`), timeless `PolicyResolver`, and per-option `ResolvedOptionValue` provenance |
+| Declarative option catalog & policy resolver | `[LIVE]` | Pure stdlib `OPTION_CATALOG` (`"(default)"` labels, `15` non-acting options marked `status="planned"` and pinned so every `active` option has a verified non-carrier runtime actor), timeless `PolicyResolver` separating mandatory locks from non-locking recommended defaults, pure stdlib `RuntimePaths` with zero import-time side effects, and generated ADMX/ADML/mobileconfig/JSON Schema templates |
 | Composition root / dependency injection | `[LIVE]` | Whole object graph built in one file; blocked or disabled subsystems are not constructed |
 | Priority-queue orchestrator | `[LIVE]` | Single event loop; priority bands per ADR-011 |
 | SQLite persistence (WAL) | `[LIVE]` | 14 tables |
@@ -144,7 +144,7 @@ a defect in that document.**
 | USB portable mode | `[PARTIAL]` | Runs; `launch_portable.sh` has known containment defects, including not setting `SE_CACHE_PATH` |
 | PyInstaller one-file build | `[PLANNED]` | Documented, not produced |
 | Docker (test image) | `[WIRED]` | Test harness only, not a deployment target |
-| Admin policy (`aa_policy.json`) | `[LIVE]` | Active policy locks enforced across resolution, construction, pre-request and landed-redirect domain guards, and GUI/CLI export paths without modifying stored profile files; planned locks (`force_respect_robots_txt`, `robots_mode`, `max_external_spending_cap_usd`) reported separately under `planned=[...]`; conflicting explicit CLI flags refuse startup with exit code `78`; application-folder file recorded honestly as `"app_folder_policy_file_unprotected"` |
+| Admin policy (OS-native stores & `aa_policy.json`) | `[LIVE]` | Mandatory OS policy stores (`HKLM\SOFTWARE\Policies\AutoApply`, `/Library/Managed Preferences/org.autoapply.AutoApply.plist`, `/Library/Application Support/AutoApply/policies/policies.json`, `/etc/auto_apply/policies/policies.json`, plus load-time-verified admin-only `<APP_ROOT>/aa_policy.json`) fail closed with exit code `78` on unreadable paths, malformed syntax, bad permissions/symlinks, invalid schema types, non-acting domain/tool/platform rules, or unknown keys; user-writable `aa_policy.json` demoted with a startup notice to non-locking `recommended` defaults that seed brand-new profiles; offline `--check-policy` reports `InstallTrustTier`, `Python Isolated Mode (-I)`, enforced mandatory rules, and active vs planned options |
 | **Zero-browser operation** | **removed** | A live browser is required; AA refuses a session rather than faking one (ADR-013) |
 
 ### Research
@@ -164,10 +164,10 @@ a defect in that document.**
 
 | Gate | State |
 | --- | --- |
-| Test suite | **3987 passed, 28 skipped, 1 xfailed** |
+| Test suite | **4014 passed, 28 skipped, 1 xfailed** |
 | `ruff check src --select F821` | Clean |
-| `mypy src/auto_apply` | Clean across 397 files |
-| `mypy --explicit-package-bases tests` | Clean |
+| `mypy src/auto_apply` | Clean across 409 files |
+| `mypy --explicit-package-bases tests` | Clean across 312 files |
 | CI matrix | `{ubuntu, windows, macos}` × `{3.10, 3.11, 3.12, 3.13, 3.14, 3.15}` (18 legs) |
 | CI blocking since | 2026-09-05 |
 | Documentation gate | Added 2026-09-19 (ADR-017) |

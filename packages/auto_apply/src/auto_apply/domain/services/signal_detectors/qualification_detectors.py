@@ -45,13 +45,13 @@ _TECH_EXPERIENCE_PATTERN = re.compile(
 class ExperienceYearImpossibilityDetector:
     """QS-01: Detects requirements for more experience than a technology has existed."""
     signal_type = SIG_QS_01
-    _CURRENT_YEAR: int = 2026
 
     def detect(self, ctx: DetectionContext) -> list[ResearchSignal]:
         tech_dates = _load_tech_dates()
         if not tech_dates:
             return []
 
+        capture_year = ctx.current_date.year
         results: list[ResearchSignal] = []
         for match in _TECH_EXPERIENCE_PATTERN.finditer(ctx.job_description):
             years_required = int(match.group(1))
@@ -59,10 +59,10 @@ class ExperienceYearImpossibilityDetector:
 
             for tech_name, release_year in tech_dates.items():
                 if tech_name.lower() in tech_name_raw or tech_name_raw in tech_name.lower():
-                    tech_age = self._CURRENT_YEAR - release_year
-                    # Flag if required years > 80% of the technology's age
-                    if years_required > tech_age * 0.8:
-                        impossible = years_required > tech_age
+                    tech_age = capture_year - release_year
+                    # Flag if required years > 80% of the technology's age at capture time
+                    if tech_age < 0 or years_required > tech_age * 0.8:
+                        impossible = tech_age < 0 or years_required > tech_age
                         evidence = (
                             f"'{tech_name}' requires {years_required} years experience, "
                             f"but was released in {release_year} ({tech_age} years old). "

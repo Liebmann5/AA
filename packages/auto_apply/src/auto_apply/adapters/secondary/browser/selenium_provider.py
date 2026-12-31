@@ -109,6 +109,7 @@ class SeleniumProvider:
         Raises:
             RuntimeError: If the driver cannot be started.
         """
+        self._configure_selenium_manager_env()
         browser_type = config.get("browser_type", "chrome").lower()
         headless = bool(config.get("headless", False))
         profile_path: str | None = config.get("profile_path")
@@ -268,20 +269,25 @@ class SeleniumProvider:
         return None
 
     @staticmethod
+    def _configure_selenium_manager_env() -> None:
+        """Disable Selenium Manager Plausible telemetry ('true', never '1') and contain its cache."""
+        os.environ["SE_AVOID_STATS"] = "true"
+        try:
+            import auto_apply.domain.config as _domain_config  # noqa: PLC0415
+
+            os.environ.setdefault("SE_CACHE_PATH", str(_domain_config.SELENIUM_CACHE_DIR))
+        except Exception:
+            pass
+
+    @staticmethod
     def _get_browser_profile_path(config: dict) -> str | None:
         """Resolve the Chromium user-data-dir path.
 
         Priority:
-            1. ``USER_DATA_DIR`` env var (set by portable launcher — points to drive)
-            2. ``BROWSER_PROFILE_DIR`` from ``domain/config`` (computed from data dir)
-            3. ``config["browser_profile_path"]``
-            4. ``None`` (use ephemeral profile per session)
+            1. ``BROWSER_PROFILE_DIR`` from ``domain/config`` (honours ``AA_BROWSER_PROFILE_DIR``)
+            2. ``config["browser_profile_path"]``
+            3. ``None`` (use ephemeral profile per session)
         """
-        allow_env = config.get("allow_environment_overrides", True) is not False
-        env_profile = os.environ.get("USER_DATA_DIR") if allow_env else None
-        if env_profile:
-            return env_profile
-
         try:
             from auto_apply.domain.config import BROWSER_PROFILE_DIR  # noqa: PLC0415
 

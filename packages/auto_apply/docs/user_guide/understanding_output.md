@@ -94,8 +94,10 @@ Applications Failed: 2
 Duration: 00:14:32
 ```
 
-You can also export a more detailed report in JSON or CSV format via the
-dashboard's "Export" button or the `--export` CLI flag. The report includes:
+Session reports are written under `<data_dir>/reports/` and viewable in the
+dashboard; if you opted into research data collection, anonymised research
+observations can be exported separately via `--export-research`. Session
+summaries include:
 
 - Timestamps for each application
 - Company names

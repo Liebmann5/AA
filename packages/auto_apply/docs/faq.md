@@ -116,17 +116,18 @@ bundled binaries nor a system browser (Chrome, Firefox, Edge) is available.
 1.  Install **Google Chrome** or **Mozilla Firefox** from their official
     websites.  AA uses your existing browser — no special configuration
     needed.
-2.  On a restricted machine where you cannot install software, use the
-    **USB portable build** which bundles its own browser.
-3.  If you only need job discovery and vetting (not form submission), you
-    can run AA in static mode.  Add `--static` to the launch command; AA
-    will use HTTP requests and HTML parsing without a browser.
+2.  On a restricted machine where you cannot install software, use a
+    portable build on a USB drive that bundles a browser binary (if the host's
+    policy permits `allow_custom_browser_binaries`). Note that a real browser is
+    required to run sessions (`Zero-browser operation` is removed; see
+    [STATUS.md](STATUS.md)).
 
 ### AA opens a browser window — can I hide it?
 
-Yes.  Set `run_headless: true` in your profile’s `app_config` section.  The
+Yes.  Set `headless_mode: true` in your profile’s `app_config` section.  The
 browser will run invisibly in the background.  On shared computers, an
-administrator can force headless mode via `aa_policy.json`.
+administrator can force headless mode via an OS-managed policy store (or an
+administrator-protected `aa_policy.json`).
 
 ---
 
@@ -239,7 +240,7 @@ be affected — only the application files are updated.
 
 Yes.  Each version is self‑contained.  However, they share the same data
 directory by default, so the application history database will be shared.
-To keep them separate, set `AA_DB_PATH` to a different path for each
+To keep them separate, set `AA_DATA_DIR` to a different directory for each
 version.
 
 ---

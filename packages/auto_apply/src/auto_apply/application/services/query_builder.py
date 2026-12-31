@@ -42,9 +42,10 @@ import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+import auto_apply.domain.config as _domain_config
 from auto_apply.domain.presentation.i18n import get_text
-from auto_apply.domain.config import USER_DATA_DIR
 from auto_apply.domain.exceptions import QueryBuilderError
 from auto_apply.domain.models.search_query import (
     AutomationPlatformOffer,
@@ -69,8 +70,20 @@ from auto_apply.domain.services.query_composer import compose
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_RECENT_PATH = USER_DATA_DIR / "query_builder_recent.json"
 DEFAULT_MAX_RECENT = 5
+
+
+def _default_recent_path() -> Path:
+    override = globals().get("DEFAULT_RECENT_PATH")
+    if isinstance(override, Path):
+        return override
+    return _domain_config.USER_DATA_DIR / "query_builder_recent.json"
+
+
+def __getattr__(name: str) -> Any:
+    if name == "DEFAULT_RECENT_PATH":
+        return _default_recent_path()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # QueryBuilderError lives in domain.exceptions (imported above); existing
@@ -87,14 +100,16 @@ class QueryBuilderService:
         load_spec: Callable[[str], SearchSurfaceSpec] | None = None,
         list_names: Callable[[], list[str]] | None = None,
         ats_registry: ATSRegistryPort | None = None,
-        recent_path: Path = DEFAULT_RECENT_PATH,
+        recent_path: Path | None = None,
         max_recent: int = DEFAULT_MAX_RECENT,
     ) -> None:
         self._profile = profile
         self._load_spec = load_spec
         self._list_names = list_names
         self._ats_registry = ats_registry
-        self._recent_path = recent_path
+        self._recent_path = (
+            recent_path if recent_path is not None else _default_recent_path()
+        )
         self._max_recent = max(1, int(max_recent))
 
     # ------------------------------------------------------------------

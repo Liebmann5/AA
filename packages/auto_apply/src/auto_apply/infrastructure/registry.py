@@ -45,12 +45,13 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
         ResolvedCapabilityProfile,
     )
 
+import auto_apply.domain.config as _domain_config
 from auto_apply.adapters.secondary.os.detectors import BrowserDetector, ToolDetector
 from auto_apply.adapters.secondary.os.hardware import HardwareInspector
 from auto_apply.adapters.secondary.os.platform_inspector import PlatformInspector
 from auto_apply.adapters.secondary.persistence.policy_manager import PolicyManager
-from auto_apply.domain.config import DB_PATH
 from auto_apply.domain.models.environment import EnvironmentCapabilities
+from auto_apply.domain.models.execution_context import InstallTrustTier
 from auto_apply.domain.models.motion_profile import MotionConfig
 from auto_apply.domain.models.policy import AdminPolicy
 from auto_apply.domain.models.profile import ApplicationConfig, UserProfile
@@ -146,8 +147,27 @@ def _load_runtime_defaults() -> dict[str, Any]:
 
 _RUNTIME_DEFAULTS: dict[str, Any] = _load_runtime_defaults()
 
-# Path to the offline geographic city database used by SpatialLocationFilter.
-_GEO_DB_PATH: Path = DB_PATH.parent / "geo" / "cities.db"
+
+def _current_db_path() -> Path:
+    override = globals().get("DB_PATH")
+    if isinstance(override, Path):
+        return override
+    return _domain_config.DB_PATH
+
+
+def _current_geo_db_path() -> Path:
+    override = globals().get("_GEO_DB_PATH")
+    if isinstance(override, Path):
+        return override
+    return _current_db_path().parent / "geo" / "cities.db"
+
+
+def __getattr__(name: str) -> Any:
+    if name == "DB_PATH":
+        return _current_db_path()
+    if name == "_GEO_DB_PATH":
+        return _current_geo_db_path()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 
@@ -176,9 +196,24 @@ class CapabilitiesRegistry:
         effective_config: dict[str, Any],
         session_plan: SessionPlan,
         option_provenance: Mapping[str, ResolvedOptionValue] | None = None,
+        *,
+        recommended_policy: AdminPolicy | None = None,
+        trust_tier: InstallTrustTier | None = None,
     ) -> None:
         self._capabilities = capabilities
-        self._admin_policy = admin_policy
+        self._admin_policy = (
+            admin_policy if (admin_policy is not None and admin_policy.is_mandatory) else None
+        )
+        self._recommended_policy = (
+            recommended_policy
+            if recommended_policy is not None
+            else (
+                admin_policy
+                if (admin_policy is not None and not admin_policy.is_mandatory)
+                else None
+            )
+        )
+        self._trust_tier = trust_tier
         self._profile = user_profile
         self._effective_config = effective_config
         self._plan = session_plan
@@ -229,22 +264,30 @@ class CapabilitiesRegistry:
         """
         logger.info("Building CapabilitiesRegistry...")
 
-        hw = HardwareInspector.inspect()
+        hw = HardwareInspector.inspect(data_dir=_domain_config.USER_DATA_DIR)
         plat = PlatformInspector.inspect()
 
-        admin_policy: AdminPolicy | None = PolicyManager.load_admin_policy()
-        mandatory_policy = (
-            admin_policy
-            if (admin_policy is not None and admin_policy.enforcement_tier != "recommended")
-            else None
+        mandatory_policy = PolicyManager.load_admin_policy()
+        recommended_policy = PolicyManager.load_recommended_policy()
+
+        from auto_apply.infrastructure.policy_bootstrap import (  # noqa: PLC0415
+            get_active_trust_tier,
         )
-        allow_portable_browsers = not (
-            mandatory_policy is not None
-            and (
-                mandatory_policy.allow_custom_browser_binaries is False
-                or mandatory_policy.allow_environment_overrides is False
-            )
+
+        trust_tier = get_active_trust_tier()
+        allow_env_default = trust_tier != InstallTrustTier.OS_ENFORCED
+        allow_bins_default = trust_tier != InstallTrustTier.OS_ENFORCED
+        eff_allow_env = (
+            bool(mandatory_policy.allow_environment_overrides)
+            if (mandatory_policy is not None and mandatory_policy.allow_environment_overrides is not None)
+            else allow_env_default
         )
+        eff_allow_bins = (
+            bool(mandatory_policy.allow_custom_browser_binaries)
+            if (mandatory_policy is not None and mandatory_policy.allow_custom_browser_binaries is not None)
+            else allow_bins_default
+        )
+        allow_portable_browsers = eff_allow_env and eff_allow_bins
 
         available_browsers = (
             BrowserDetector.detect_installed_browsers()
@@ -287,7 +330,9 @@ class CapabilitiesRegistry:
         resolved: ResolvedConfig = PolicyResolver.resolve(
             runtime_defaults=_RUNTIME_DEFAULTS,
             user_settings=user_settings,
-            admin_policy=admin_policy,
+            admin_policy=mandatory_policy,
+            recommended_policy=recommended_policy,
+            trust_tier=trust_tier,
             is_low_resource=is_low_resource,
             cli_requests=cli_requests,
             env_requests=env_requests,
@@ -301,6 +346,8 @@ class CapabilitiesRegistry:
                 env_notice.option_key,
                 env_notice.reason,
             )
+        for pol_notice in resolved.policy_notices:
+            logger.info("%s", pol_notice)
 
         effective_config = resolved.effective_config
 
@@ -323,11 +370,13 @@ class CapabilitiesRegistry:
 
         registry = cls(
             capabilities=capabilities,
-            admin_policy=admin_policy,
+            admin_policy=mandatory_policy,
             user_profile=user_profile,
             effective_config=effective_config,
             session_plan=plan,
             option_provenance=resolved.provenance,
+            recommended_policy=recommended_policy,
+            trust_tier=trust_tier,
         )
 
         from auto_apply.adapters.secondary.security.policy_enforcement import (  # noqa: PLC0415
@@ -366,9 +415,13 @@ class CapabilitiesRegistry:
         """Returns the list of browsers allowed in the current environment."""
         available = set(self._capabilities.available_browsers)
 
-        if self._admin_policy and self._admin_policy.allowed_browsers:
-            allowed_by_policy = set(self._admin_policy.allowed_browsers)
-            available = available.intersection(allowed_by_policy)
+        if (
+            self._admin_policy
+            and self._admin_policy.is_mandatory
+            and self._admin_policy.allowed_browsers
+        ):
+            allowed_by_policy = {b.lower() for b in self._admin_policy.allowed_browsers}
+            available = {b for b in available if b.lower() in allowed_by_policy}
 
         preferred_order: list[str] = self._effective_config.get(
             "preferred_browser_order", []
@@ -386,9 +439,8 @@ class CapabilitiesRegistry:
         if tool_name not in self._capabilities.available_tools:
             return False
 
-        if self._admin_policy and self._admin_policy.blocked_tools:
-            if tool_name in self._admin_policy.blocked_tools:
-                return False
+        if self._admin_policy and self._admin_policy.is_tool_blocked(tool_name):
+            return False
 
         return True
 
@@ -446,12 +498,16 @@ class CapabilitiesRegistry:
         framework_order = self._effective_config.get(
             "framework_order", DEFAULT_FRAMEWORK_ORDER
         )
+        preferred_browser_order = self._effective_config.get(
+            "preferred_browser_order", None
+        )
         candidates = build_filtered_candidates(
             available_frameworks=available_frameworks,
             os_browsers=os_browsers,
             framework_native_map=native_map,
             admin_policy=self._admin_policy,
             framework_order=framework_order,
+            preferred_browser_order=preferred_browser_order,
         )
         return [
             {
@@ -517,8 +573,11 @@ class CapabilitiesRegistry:
         config = self._effective_config
 
         # ── Browser identity ────────────────────────────────────────────────
+        allowed_browsers = self.get_allowed_browsers()
         browser_name = (
-            caps.available_browsers[0] if caps.available_browsers else "chrome"
+            allowed_browsers[0]
+            if allowed_browsers
+            else (caps.available_browsers[0] if caps.available_browsers else "chrome")
         )
 
         # ── Max concurrency ──────────────────────────────────────────────────
@@ -553,6 +612,7 @@ class CapabilitiesRegistry:
         use_stealth_driver = (
             not caps.is_low_resource
             and "undetected_chromedriver" in caps.available_tools
+            and not (self._admin_policy and self._admin_policy.is_tool_blocked("undetected_chromedriver"))
             and enable_humanization
             and browser_name in ("chrome", "chromium")
         )
@@ -569,11 +629,15 @@ class CapabilitiesRegistry:
         )
 
     def get_admin_policy(self) -> AdminPolicy | None:
-        """Returns the active AdminPolicy, or None if none is configured."""
+        """Returns the active mandatory AdminPolicy, or None if none is enforced."""
         return self._admin_policy
 
+    def get_recommended_policy(self) -> AdminPolicy | None:
+        """Returns the active recommended-tier policy defaults, or None."""
+        return getattr(self, "_recommended_policy", None)
+
     def has_admin_policy(self) -> bool:
-        """Returns True if an admin policy is active for this environment."""
+        """Returns True if a mandatory admin policy is active for this environment."""
         return self._admin_policy is not None
 
     # =========================================================================
@@ -672,20 +736,22 @@ class CapabilitiesRegistry:
         )
 
         has_spacy = False
-        try:
-            import spacy  # noqa: F401
+        if not (self._admin_policy and self._admin_policy.is_tool_blocked("spacy")):
+            try:
+                import spacy  # noqa: F401
 
-            has_spacy = True
-        except ImportError:
-            pass
+                has_spacy = True
+            except ImportError:
+                pass
 
         has_gpt4all = False
-        try:
-            from gpt4all import GPT4All  # noqa: F401
+        if not (self._admin_policy and self._admin_policy.is_tool_blocked("gpt4all")):
+            try:
+                from gpt4all import GPT4All  # noqa: F401
 
-            has_gpt4all = True
-        except ImportError:
-            pass
+                has_gpt4all = True
+            except ImportError:
+                pass
 
         max_workers = self.get_effective_config("discovery.max_concurrent_sources", 1)
 

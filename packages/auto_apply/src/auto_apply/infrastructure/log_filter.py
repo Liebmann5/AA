@@ -67,9 +67,8 @@ _SENTINEL_VALUE = "\x00AA3\x00"
 class PIIRedactingFilter(logging.Filter):
     """Scrubs PII from log records before they are emitted.
 
-    Applied to file handlers only — console output is not scrubbed so
-    developers can see real data during development with --debug.
-    In production (AA_DEBUG=0, default), apply to console too.
+    Applied to file handlers always, and to console output whenever
+    unredacted debug console mode is disabled (the safest default).
 
     Usage in setup_logging():
         pii_filter = PIIRedactingFilter(redact_console=not debug_mode)

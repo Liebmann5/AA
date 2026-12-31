@@ -66,6 +66,11 @@ class Gpt4AllSettings(_Frozen):
     max_tokens: int
     temperature: float
     device: str
+    models_dir: str = ""
+
+
+class DeveloperSettings(_Frozen):
+    audit_discovery: bool = False
 
 
 class EgressSettings(_Frozen):
@@ -75,6 +80,7 @@ class EgressSettings(_Frozen):
 class PolicySettings(_Frozen):
     allowed_domains: list[str] = []
     blocked_domains: list[str] = []
+    blocked_tools: list[str] = []
     allow_environment_overrides: bool = True
     allow_custom_browser_binaries: bool = True
     allow_debug_unredacted_console: bool = False
@@ -131,6 +137,7 @@ class EffectiveConfig(_Frozen):
     discovery: DiscoverySettings
     applications: ApplicationTimingSettings
     gpt4all: Gpt4AllSettings
+    developer: DeveloperSettings = DeveloperSettings()
     egress: EgressSettings = EgressSettings()
     policy: PolicySettings = PolicySettings()
     providers: ProvidersSettings = ProvidersSettings()

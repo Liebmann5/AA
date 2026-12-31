@@ -53,8 +53,17 @@ EXPECTED_EXPANDUSER: dict[str, int] = {
     "main.py": 4,
     "adapters/primary/cli/lifecycle_screen.py": 1,
 }
-EXPECTED_ENVIRON_SETITEM: dict[str, int] = {"main.py": 4}
-EXPECTED_ENVIRON_SETDEFAULT: dict[str, int] = {"domain/config.py": 2}
+# _pre_import_parse's 3 main.py os.environ writes and domain/config.py's 2
+# import-time setdefaults were retired; SeleniumProvider now sets
+# SE_AVOID_STATS='true' (overwriting legacy '1') and setdefaults SE_CACHE_PATH
+# only when a Selenium driver is actually created.
+EXPECTED_ENVIRON_SETITEM: dict[str, int] = {
+    "main.py": 1,
+    "adapters/secondary/browser/selenium_provider.py": 1,
+}
+EXPECTED_ENVIRON_SETDEFAULT: dict[str, int] = {
+    "adapters/secondary/browser/selenium_provider.py": 1,
+}
 EXPECTED_MKDTEMP: dict[str, int] = {"application/services/uninstall/finisher.py": 1}
 
 

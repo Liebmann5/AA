@@ -62,7 +62,7 @@ def test_force_humanization_lock_enforces_human_timing_stealth_flag_and_blocks_i
     )
     cfg = resolved.effective_config
     assert cfg["enable_human_timing"] is True
-    assert cfg["enable_behavior_humanization"] is True
+    assert cfg["enable_behavior_humanization"] is False
     assert MotionConfig.from_mapping(cfg).profile.name == "human"
 
 

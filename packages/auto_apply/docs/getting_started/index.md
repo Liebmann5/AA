@@ -37,8 +37,9 @@ You don't need to be technical. Start here:
 You want to control which browsers are used, enforce rate limits, and ensure
 no personal data is left behind. Read:
 
-1. [Admin Policy Guide](../user_guide/admin_policy.md) — how to create and
-   deploy `aa_policy.json`.
+1. [Admin Policy Guide](../user_guide/admin_policy.md) — how to deploy
+   OS-enforced policies (Group Policy `HKLM`, macOS Managed Preferences, Linux
+   `/etc`) and verify them with `--check-policy`.
 2. [Enterprise Deployment](../user_guide/admin_policy.md) — mass
    deployment, Group Policy, MDM, and imaging.
 3. [USB Portable Build](../deployment/pyinstaller_portable.md) — build a

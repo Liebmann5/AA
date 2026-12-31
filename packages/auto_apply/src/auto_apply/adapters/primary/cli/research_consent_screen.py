@@ -35,8 +35,27 @@ deletion (cli/startup.py _delete_profile_confirmed).
 
 from __future__ import annotations
 
-from auto_apply.domain.config import RESEARCH_DB_PATH
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import auto_apply.domain.config as _domain_config
 from auto_apply.domain.ports.app_services_port import ResearchServicesPort
+
+if TYPE_CHECKING:
+    from auto_apply.domain.config import RESEARCH_DB_PATH
+
+
+def _current_research_db_path() -> Path:
+    override = globals().get("RESEARCH_DB_PATH")
+    if isinstance(override, Path):
+        return override
+    return _domain_config.RESEARCH_DB_PATH
+
+
+def __getattr__(name: str) -> Any:
+    if name == "RESEARCH_DB_PATH":
+        return _current_research_db_path()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 from auto_apply.domain.ports.research_consent_port import (
     PageCopiesState,
     ResearchConsentPort,
@@ -183,11 +202,11 @@ def _withdraw_flow(
         print("  Nothing was changed.")  # noqa: T201
         return
     delete = _confirm(
-        "Also delete ALL research data collected so far? [Y/n] (recommended): ",
+        "Also delete ALL research data collected so far? [Y/n] (default): ",
         default=True,
     )
     if delete:
-        if RESEARCH_DB_PATH.exists() and _confirm(
+        if _current_research_db_path().exists() and _confirm(
             "Export a copy of your research data first? [y/N]: ", default=False
         ):
             _export_flow(research)
@@ -248,7 +267,7 @@ def _page_copies_flow(service: ResearchConsentPort) -> None:
 
 
 def _export_flow(research: ResearchServicesPort) -> None:
-    if not RESEARCH_DB_PATH.exists():
+    if not _current_research_db_path().exists():
         print(  # noqa: T201
             "\nNo research data on this device yet — there is nothing to export."
         )

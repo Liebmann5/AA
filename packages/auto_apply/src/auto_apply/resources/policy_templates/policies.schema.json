@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Liebmann5/AA/schemas/policies.schema.json",
+  "title": "AutoApply Administrator Policy Schema",
+  "description": "Validated fail-closed policy schema generated from OPTION_CATALOG. Mandatory stores: Windows HKLM\\SOFTWARE\\Policies\\AutoApply, macOS /Library/Managed Preferences/org.autoapply.AutoApply.plist or /Library/Application Support/AutoApply/policies/policies.json, and Linux /etc/auto_apply/policies/policies.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema URI reference."
+    },
+    "allow_unknown_future_keys": {
+      "type": "boolean",
+      "default": false,
+      "description": "Safest default: False (default). When False, any unknown policy key halts startup with exit code 78 so typos never fail open."
+    },
+    "enforcement_tier": {
+      "type": "string",
+      "enum": [
+        "mandatory",
+        "recommended"
+      ],
+      "description": "Effective enforcement tier is verified by AutoApply from OS store permissions at load time; files may opt down to 'recommended'."
+    },
+    "policy_version": {
+      "type": "string",
+      "default": "1.0.0",
+      "description": "Schema version tag for administrator audit records."
+    },
+    "created_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "created_by": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "config_overrides": {
+      "type": "object",
+      "description": "Optional dotted/nested overrides validated against OPTION_CATALOG."
+    },
+    "allow_audit_discovery": {
+      "description": "Governs option 'developer.audit_discovery' (False (default)). Disables verbose per-query discovery math audit JSONL dumps by default so normal runs avoid extra disk writes and query-term artifacts.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "allow_custom_browser_binaries": {
+      "description": "Governs option 'policy.allow_custom_browser_binaries' (True (default)). Permits user-supplied portable browser binary paths on personal setups while enabling device policy to require system-installed browsers.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "allow_debug_unredacted_console": {
+      "description": "Governs option 'policy.allow_debug_unredacted_console' (False (default)). Keeps personal-data redaction active on terminal console output by default so sensitive profile values are not exposed on screen.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "allow_environment_overrides": {
+      "description": "Governs option 'policy.allow_environment_overrides' (True (default)). Allows standard AA_* environment overrides on personal and portable setups while enabling device policy to disable environment overrides.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "allow_plaintext_export": {
+      "description": "Governs option 'policy.allow_plaintext_export' (True (default)). Permits user-confirmed profile export with an explicit plaintext warning on personal devices while allowing shared-device policy to forbid plaintext.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "allowed_browsers": {
+      "description": "Governs option 'preferred_browser_order' (['chrome', 'firefox', 'edge', 'safari'] (default)). Orders mainstream browsers from widest ATS compatibility downward while allowing automatic fallback to whichever browser the host already has.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "allowed_domains": {
+      "description": "Governs option 'policy.allowed_domains' ([] (default)). Imposes no domain allowlist by default so general job discovery works out of the box while allowing policy to restrict visits to approved hosts.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "blocked_domains": {
+      "description": "Governs option 'policy.blocked_domains' ([] (default)). Blocks zero domains by default while allowing policy to forbid visits and redirect landings on prohibited hosts before any page is used.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "blocked_tools": {
+      "description": "Governs option 'framework_order' (['playwright', 'selenium', 'camoufox'] (default)). Prefers standard automation drivers in deterministic fallback order without requiring any non-default driver when unavailable.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "daily_application_limit": {
+      "description": "Governs option 'daily_application_limit' (50 (default)). Bounds total applications across all sessions in a local calendar day to 50 to prevent account blocks and review fatigue.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "disable_research_collection": {
+      "description": "Governs option 'enable_research_collection' (True (default)). Allows the local research consent prompt to be offered while keeping actual signal collection strictly off until explicit user consent is granted.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "force_headless": {
+      "description": "Governs option 'headless_mode' (False (default)). Shows the live browser window by default so the user can observe every navigation, inspect filled answers, and intervene on challenges.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "force_humanization": {
+      "description": "Governs option 'enable_human_timing' (True (default)). Keeps realistic human pacing active by default so rapid-fire requests do not overload employer portals or flag the user's IP address.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "max_applications_per_session": {
+      "description": "Governs option 'max_applications_per_session' (25 (default)). Caps any single run at 25 applications so one unattended or misconfigured session cannot send bulk submissions across employers.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "min_action_delay_seconds": {
+      "description": "Governs option 'min_action_delay_ms' (500 (default)). Enforces at least a 500 ms pause (800 ms on low-resource hardware) between page actions to prevent UI race conditions and server bursts.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0.0
+    },
+    "motion_profile": {
+      "description": "Governs option 'motion.profile' (human (default)). Uses natural human pointer and scroll pacing by default rather than instantaneous synthetic jumps that trigger anti-automation blocks.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "instant",
+        "human",
+        "careful",
+        null
+      ]
+    },
+    "search_platforms": {
+      "description": "Governs option 'discovery.ats_platforms' ([] (default)). Targets zero site-restricted ATS platforms until the user or policy explicitly selects verified platforms.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "force_respect_robots_txt": {
+      "description": "[PLANNED \u2014 not enforced at runtime] Governs option 'respect_robots_txt' (True (default)). Honours site robots.txt directives by default once the unified robots gate lands; currently clamped in configuration and marked planned.",
+      "deprecated": true,
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "max_external_spending_cap_usd": {
+      "description": "[PLANNED \u2014 not enforced at runtime] Governs option 'providers.max_spending_cap_usd' (0.0 (default)). Guarantees zero financial charges across all optional external APIs unless both the user and active policy explicitly raise the ceiling.",
+      "deprecated": true,
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0.0
+    },
+    "robots_mode": {
+      "description": "[PLANNED \u2014 not enforced at runtime] Governs option 'egress.robots_mode' (compliant (default)). Follows RFC 9309 robots.txt Disallow and Crawl-delay rules strictly by default so every visited site's automated-access rules are respected.",
+      "deprecated": true,
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "compliant",
+        "respectful",
+        "user-directed",
+        "custom",
+        null
+      ]
+    }
+  }
+}

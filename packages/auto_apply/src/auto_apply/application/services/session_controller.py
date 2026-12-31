@@ -144,7 +144,7 @@ from auto_apply.application.services.data_processing.submit_intent_journal impor
     ArmRefused,
 )
 from auto_apply.application.services.search_preview import plan_updates_for_request
-from auto_apply.domain.config import USER_DATA_DIR
+import auto_apply.domain.config as _domain_config
 from auto_apply.domain.events import Event
 from auto_apply.domain.exceptions import QueryBuilderError
 from auto_apply.domain.models.application_evidence import ApplicationEvidence
@@ -2129,7 +2129,13 @@ class SessionController:
         surfaced as errors.
         """
         entries: list[SessionHistoryEntry] = []
-        for data in SessionReport.list_reports(USER_DATA_DIR / "reports"):
+        user_data_override = globals().get("USER_DATA_DIR")
+        active_data_dir = (
+            user_data_override
+            if isinstance(user_data_override, Path)
+            else _domain_config.USER_DATA_DIR
+        )
+        for data in SessionReport.list_reports(active_data_dir / "reports"):
             discovery = data.get("discovery") or {}
             vetting = data.get("vetting") or {}
             applications = data.get("applications") or {}
@@ -2757,3 +2763,12 @@ def _safe_duration_seconds(stats: Any) -> float:
         return float(duration.total_seconds())
     except Exception:  # noqa: BLE001
         return 0.0
+
+
+def __getattr__(name: str) -> Any:
+    if name == "USER_DATA_DIR":
+        override = globals().get("USER_DATA_DIR")
+        if isinstance(override, Path):
+            return override
+        return _domain_config.USER_DATA_DIR
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

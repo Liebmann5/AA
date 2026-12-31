@@ -22,19 +22,19 @@ echo ""
 export AA_DATA_DIR="${PORTABLE_ROOT}/data"
 
 # ── Browser profile on the drive ────────────────────────────────────────────
-# New name read by current AA; the legacy USER_DATA_DIR variable (a generic
-# name, not the USER_DATA_DIR constant) stays for older AA builds.
 export AA_BROWSER_PROFILE_DIR="${PORTABLE_ROOT}/data/cache/chromium_profile"
-export USER_DATA_DIR="${PORTABLE_ROOT}/data/cache/chromium_profile"
 
 # ── Temporary files on the drive ────────────────────────────────────────────
+export AA_TEMP_DIR="${PORTABLE_ROOT}/data/tmp"
 export TMPDIR="${PORTABLE_ROOT}/data/tmp"
 export TEMP="${PORTABLE_ROOT}/data/tmp"
 
-# ── AI / ML cache dirs (prevent writes to host ~/.cache) ────────────────────
+# ── Driver & local model cache dirs (prevent writes to host ~/.cache) ───────
+export SE_CACHE_PATH="${PORTABLE_ROOT}/data/cache/selenium"
+export SE_AVOID_STATS="true"
 export HF_HOME="${PORTABLE_ROOT}/data/cache/huggingface"
 export TORCH_HOME="${PORTABLE_ROOT}/data/cache/torch"
-export GPT4ALL_CACHE="${PORTABLE_ROOT}/data/cache/gpt4all"
+export GPT4ALL_MODELS_DIR="${PORTABLE_ROOT}/data/cache/gpt4all"
 # SpaCy models: set to a path on the drive
 export SPACY_DATA="${PORTABLE_ROOT}/data/cache/spacy"
 # Playwright browsers (if bundled)
@@ -70,6 +70,17 @@ for CANDIDATE in "${CHROMEDRIVER_CANDIDATES[@]}"; do
         break
     fi
 done
+
+# ── Ensure filesystem PORTABLE marker on USB drive root ─────────────────────
+# When a host computer locks allow_environment_overrides: false, AutoApply
+# ignores AA_DATA_DIR unless it can verify the same data folder from a trusted
+# filesystem marker (PORTABLE) or frozen executable root. Create PORTABLE only
+# on a dedicated portable root (never inside a .git checkout directory).
+if [[ ! -e "${PORTABLE_ROOT}/.git" ]] && [[ -f "${PORTABLE_ROOT}/AutoApply" || -f "${PORTABLE_ROOT}/AA/packages/auto_apply/src/auto_apply/main.py" ]]; then
+    if [[ ! -f "${PORTABLE_ROOT}/PORTABLE" ]]; then
+        : > "${PORTABLE_ROOT}/PORTABLE" 2>/dev/null || true
+    fi
+fi
 
 # ── Create data directories ──────────────────────────────────────────────────
 mkdir -p \
@@ -112,8 +123,12 @@ fi
 
 # ── Cleanup temp files after session ────────────────────────────────────────
 echo ""
-echo "Session complete. Cleaning up temporary files..."
+echo "Cleaning up temporary files..."
 rm -rf "${AA_DATA_DIR}/tmp"
 mkdir -p "${AA_DATA_DIR}/tmp"
-echo "Temp files removed. All session data saved to the USB drive."
+if [[ "${AA_STATUS}" -eq 0 ]]; then
+    echo "Temp files removed. All session data saved to the USB drive."
+else
+    echo "Temp files removed. AutoApply exited with code ${AA_STATUS} (review the message above)." >&2
+fi
 exit "${AA_STATUS}"

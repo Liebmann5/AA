@@ -190,7 +190,7 @@ src/auto_apply/
 │   ├── services/              # Pure mathematical algorithms
 │   ├── vetting/               # Composable filter chain
 │   ├── applications/          # ApplicationState FSM, field classifier
-│   ├── config.py              # AppSettings, path constants
+│   ├── config.py              # Lazy RuntimePaths, startup path resolution (AppSettings retired)
 │   ├── events.py              # Event enum (all EventBus events)
 │   ├── exceptions.py          # Custom exception hierarchy
 │   ├── types.py               # Enums (JobStatus, PageType, Keys, Locator)

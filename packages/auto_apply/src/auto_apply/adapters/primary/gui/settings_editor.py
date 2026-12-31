@@ -61,6 +61,11 @@ from auto_apply.domain.models.profile import (
 )
 from auto_apply.domain.ports.profile_repository_port import ProfileRepositoryPort
 from auto_apply.domain.ports.registry_port import RegistryPort
+from auto_apply.domain.presentation.policy_wording import (
+    format_policy_banner,
+    format_policy_lock_badge,
+    format_recommended_suggestion_note,
+)
 from auto_apply.domain.presentation.answer_settings import (
     effective_answer_settings,
     save_answer_settings,
@@ -122,7 +127,15 @@ class SettingsEditor(tk.Toplevel):
         self.registry = registry
         self._on_research = on_research
         self.profile = registry.get_active_profile()
-        self.admin_policy = registry.get_admin_policy() or AdminPolicy.empty()
+        raw_pol = registry.get_admin_policy()
+        self.admin_policy = (
+            raw_pol
+            if (raw_pol is not None and raw_pol.is_mandatory)
+            else AdminPolicy.empty()
+        )
+        self.recommended_policy: AdminPolicy | None = getattr(
+            registry, "get_recommended_policy", lambda: None
+        )()
         self.on_save_callback = on_save
         self.strings = get_strings()
         self.repo = profile_repo
@@ -170,14 +183,24 @@ class SettingsEditor(tk.Toplevel):
         container = ttk.Frame(self, padding="15")
         container.pack(fill=tk.BOTH, expand=True)
 
-        # Admin banner (shown only when constraints are active) — packs
-        # BEFORE the notebook so it reserves its space too.
-        if self.admin_policy.has_any_constraint():
+        # Policy banner (shown when mandatory locks or recommended suggestions exist)
+        if self.admin_policy.is_mandatory and self.admin_policy.has_any_constraint():
             banner = ttk.Label(
                 container,
-                text="Some settings are locked by your System Administrator.",
+                text=format_policy_banner(self.admin_policy),
                 font=("Segoe UI", 9, "italic"),
                 foreground="#B8860B",
+            )
+            banner.pack(anchor=tk.W, side=tk.BOTTOM, pady=(10, 0))
+        elif (
+            self.recommended_policy is not None
+            and self.recommended_policy.has_any_constraint()
+        ):
+            banner = ttk.Label(
+                container,
+                text=format_recommended_suggestion_note(self.recommended_policy),
+                font=("Segoe UI", 9, "italic"),
+                foreground="gray",
             )
             banner.pack(anchor=tk.W, side=tk.BOTTOM, pady=(10, 0))
 
@@ -376,12 +399,12 @@ class SettingsEditor(tk.Toplevel):
         # 1. Headless Mode (Admin Lockable)
         # mypy cannot narrow force_headless through the separate headless_locked
         # boolean, so the None check is repeated inline where it can narrow.
-        headless_locked = self.admin_policy.force_headless is not None
+        headless_locked = self.admin_policy.is_field_locked("force_headless")
         headless_state = tk.DISABLED if headless_locked else tk.NORMAL
         headless_label = self._lock_label("Run Headless (Invisible)", headless_locked)
         headless_val = (
-            self.admin_policy.force_headless
-            if self.admin_policy.force_headless is not None
+            bool(self.admin_policy.force_headless)
+            if headless_locked and self.admin_policy.force_headless is not None
             else config.headless_mode
         )
 
@@ -402,13 +425,13 @@ class SettingsEditor(tk.Toplevel):
             combo.set(allowed_browsers[0])
 
         combo.pack(anchor=tk.W)
-        if self.admin_policy.allowed_browsers:
-            self._add_note(frame, "Options restricted by System Administrator.")
+        if self.admin_policy.is_field_locked("allowed_browsers"):
+            self._add_note(frame, f"Options restricted: {format_policy_lock_badge(self.admin_policy)}.")
 
         # 3. Pointer & scroll behaviour (Admin Lockable, field-level)
         # The honest home of "how human AA moves": the motion profile. The
         # stealth-driver checkbox below never governed this.
-        motion_locked = self.admin_policy.motion_profile is not None
+        motion_locked = self.admin_policy.is_field_locked("motion_profile")
         motion_label = self._lock_label(
             self.strings["motion_profile_label"], motion_locked
         )
@@ -442,16 +465,16 @@ class SettingsEditor(tk.Toplevel):
         )
         motion_combo.pack(anchor=tk.W)
         if motion_locked:
-            self._add_note(frame, self.strings["motion_profile_locked"])
+            self._add_note(frame, format_policy_lock_badge(self.admin_policy))
         else:
             self._add_note(frame, self.strings["motion_profile_note"])
 
-        # 4. Stealth driver (Admin Lockable) — honestly named: this gates
-        # ONLY undetected-chromedriver eligibility, not pacing or motion.
-        humanize_locked = self.admin_policy.force_humanization is not None
-        humanize_state = tk.DISABLED if humanize_locked else tk.NORMAL
-        humanize_label = self._lock_label(self.strings["stealth_driver_label"], humanize_locked)  # noqa: E501
-        humanize_val = True if humanize_locked else config.enable_behavior_humanization
+        # 4. Stealth driver — governed ONLY by blocked_tools: ['undetected_chromedriver'],
+        # never by force_humanization (which governs pacing and motion only).
+        stealth_blocked = self.admin_policy.is_tool_blocked("undetected_chromedriver")
+        humanize_state = tk.DISABLED if stealth_blocked else tk.NORMAL
+        humanize_label = self._lock_label(self.strings["stealth_driver_label"], stealth_blocked)  # noqa: E501
+        humanize_val = False if stealth_blocked else config.enable_behavior_humanization
 
         self._add_checkbox(frame, humanize_label, "humanize", humanize_val, state=humanize_state)  # noqa: E501
         self._add_note(frame, self.strings["stealth_driver_note"])  # noqa: E501
@@ -512,9 +535,7 @@ class SettingsEditor(tk.Toplevel):
             locked = self.admin_policy.search_platforms or []
             self._add_note(
                 frame,
-                self.strings["platforms_settings_locked"].format(
-                    platforms=", ".join(locked) or "—"
-                ),
+                f"{format_policy_lock_badge(self.admin_policy)}: {', '.join(locked) or '—'}",
             )
         elif not self._platforms_vocabulary:
             self._add_note(frame, self.strings["platforms_unavailable"])
@@ -551,14 +572,26 @@ class SettingsEditor(tk.Toplevel):
         politeness = self.profile.politeness
 
         # 1. Daily Limit & Session Cap (0 = zero applications allowed)
-        limit_locked = self.admin_policy.max_applications_per_session is not None
+        daily_locked = self.admin_policy.is_field_locked("daily_application_limit")
+        limit_locked = self.admin_policy.is_field_locked("max_applications_per_session")
         limit_state = tk.DISABLED if limit_locked else tk.NORMAL
         daily_label = self._lock_label(
-            "Max Applications per Day (50 (default), 0 = none):", False
+            "Max Applications per Day (50 (default), 0 = none):", daily_locked
         )
         ttk.Label(frame, text=daily_label).pack(anchor=tk.W, pady=(0, 5))
+        daily_cap = (
+            self.admin_policy.daily_application_limit
+            if daily_locked and self.admin_policy.daily_application_limit is not None
+            else 1000
+        )
         self._add_spinbox(
-            frame, "daily_limit", config.daily_application_limit, 0, 1000, 5
+            frame,
+            "daily_limit",
+            min(config.daily_application_limit, daily_cap),
+            0,
+            daily_cap,
+            5,
+            state=tk.DISABLED if daily_locked else tk.NORMAL,
         )
 
         session_label = self._lock_label(
@@ -567,7 +600,7 @@ class SettingsEditor(tk.Toplevel):
         ttk.Label(frame, text=session_label).pack(anchor=tk.W, pady=(12, 5))
         admin_cap = (
             self.admin_policy.max_applications_per_session
-            if self.admin_policy.max_applications_per_session is not None
+            if limit_locked and self.admin_policy.max_applications_per_session is not None
             else 1000
         )
         raw_session = (
@@ -581,23 +614,26 @@ class SettingsEditor(tk.Toplevel):
         )
 
         # 2. Action Delay (Admin Lockable — min floor)
-        delay_locked = self.admin_policy.min_action_delay_seconds is not None
+        delay_locked = self.admin_policy.is_field_locked("min_action_delay_seconds")
         delay_state = tk.DISABLED if delay_locked else tk.NORMAL
         delay_label = self._lock_label("Delay Between Actions (Seconds):", delay_locked)
 
         ttk.Label(frame, text=delay_label).pack(anchor=tk.W, pady=(15, 5))
 
-        if delay_locked:
+        if delay_locked and self.admin_policy.min_action_delay_seconds is not None:
             delay_val = self.admin_policy.min_action_delay_seconds
         else:
             delay_val = politeness.default_delay
 
         self._add_spinbox(frame, "default_delay", delay_val, 1.0, 60.0, 0.5, state=delay_state)  # noqa: E501
 
-        # 3. Robots.txt Compliance (Admin Lockable)
-        robots_locked = self.admin_policy.force_respect_robots_txt is not None
+        # 3. Robots.txt Compliance (planned until the unified RFC 9309 robots gate lands)
+        robots_locked = self.admin_policy.is_field_locked("force_respect_robots_txt")
         robots_state = tk.DISABLED if robots_locked else tk.NORMAL
-        robots_label = self._lock_label("Respect Robots.txt (Recommended)", robots_locked)  # noqa: E501
+        robots_label = self._lock_label(
+            "Respect robots.txt (on (default); planned — not yet enforced at runtime)",
+            robots_locked,
+        )
         robots_val = True if robots_locked else politeness.respect_robots_txt
 
         self._add_checkbox(frame, robots_label, "robots_txt", robots_val, state=robots_state)  # noqa: E501
@@ -904,11 +940,14 @@ class SettingsEditor(tk.Toplevel):
                     canonical = None
                 self.profile.app_config.motion_profile = canonical
 
-            if not self.admin_policy.is_field_locked("force_humanization"):
+            if not self.admin_policy.is_tool_blocked("undetected_chromedriver"):
                 self.profile.app_config.enable_behavior_humanization = self._vars["humanize"].get()  # noqa: E501
 
             # -- Safety tab (skip admin-locked fields) ---------------------
-            if "daily_limit" in self._vars:
+            if (
+                "daily_limit" in self._vars
+                and not self.admin_policy.is_field_locked("daily_application_limit")
+            ):
                 self.profile.app_config.daily_application_limit = int(
                     self._vars["daily_limit"].get()
                 )

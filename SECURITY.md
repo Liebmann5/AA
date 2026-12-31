@@ -91,5 +91,11 @@ than hidden here.
 
 If you are deploying AA in a library, school or career centre, read
 [user_guide/admin_policy.md](packages/auto_apply/docs/user_guide/admin_policy.md).
-An `aa_policy.json` can lock browsers, force headless operation, impose delay
-floors and disable research collection device-wide.
+Deploy mandatory locks through your operating system's native policy store
+(`HKLM\SOFTWARE\Policies\AutoApply` on Windows,
+`/Library/Managed Preferences/org.autoapply.AutoApply.plist` or root-owned
+`/Library/Application Support/AutoApply/policies/policies.json` on macOS, or
+root-owned `/etc/auto_apply/policies/policies.json` on Linux), or through an
+`aa_policy.json` whose file and containing directory are writable only by
+administrators. User-writable `aa_policy.json` files are treated as editable
+recommended defaults, never as mandatory locks.

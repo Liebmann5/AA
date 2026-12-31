@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="autoapply" namespace="AutoApply.Policies.AutoApply" />
+    <using prefix="windows" namespace="Microsoft.Policies.Windows" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <categories>
+    <category name="AutoApplyCategory" displayName="$(string.AutoApplyCategory)" />
+  </categories>
+  <policies>
+    <policy name="allow_audit_discovery" class="Machine" displayName="$(string.allow_audit_discovery)" explainText="$(string.allow_audit_discovery_Explain)" key="SOFTWARE\Policies\AutoApply" valueName="allow_audit_discovery">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="allow_custom_browser_binaries" class="Machine" displayName="$(string.allow_custom_browser_binaries)" explainText="$(string.allow_custom_browser_binaries_Explain)" key="SOFTWARE\Policies\AutoApply" valueName="allow_custom_browser_binaries">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="allow_debug_unredacted_console" class="Machine" displayName="$(string.allow_debug_unredacted_console)" explainText="$(string.allow_debug_unredacted_console_Explain)" key="SOFTWARE\Policies\AutoApply" valueName="allow_debug_unredacted_console">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="allow_environment_overrides" class="Machine" displayName="$(string.allow_environment_overrides)" explainText="$(string.allow_environment_overrides_Explain)" key="SOFTWARE\Policies\AutoApply" valueName="allow_environment_overrides">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="allow_plaintext_export" class="Machine" displayName="$(string.allow_plaintext_export)" explainText="$(string.allow_plaintext_export_Explain)" key="SOFTWARE\Policies\AutoApply" valueName="allow_plaintext_export">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="allowed_browsers" class="Machine" displayName="$(string.allowed_browsers)" explainText="$(string.allowed_browsers_Explain)" presentation="$(presentation.allowed_browsers_Pres)" key="SOFTWARE\Policies\AutoApply">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <elements>
+        <list id="allowed_browsers_Elem" key="SOFTWARE\Policies\AutoApply\allowed_browsers" valuePrefix="" />
+      </elements>
+    </policy>
+    <policy name="allowed_domains" class="Machine" displayName="$(string.allowed_domains)" explainText="$(string.allowed_domains_Explain)" presentation="$(presentation.allowed_domains_Pres)" key="SOFTWARE\Policies\AutoApply">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <elements>
+        <list id="allowed_domains_Elem" key="SOFTWARE\Policies\AutoApply\allowed_domains" valuePrefix="" />
+      </elements>
+    </policy>
+    <policy name="blocked_domains" class="Machine" displayName="$(string.blocked_domains)" explainText="$(string.blocked_domains_Explain)" presentation="$(presentation.blocked_domains_Pres)" key="SOFTWARE\Policies\AutoApply">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <elements>
+        <list id="blocked_domains_Elem" key="SOFTWARE\Policies\AutoApply\blocked_domains" valuePrefix="" />
+      </elements>
+    </policy>
+    <policy name="blocked_tools" class="Machine" displayName="$(string.blocked_tools)" explainText="$(string.blocked_tools_Explain)" presentation="$(presentation.blocked_tools_Pres)" key="SOFTWARE\Policies\AutoApply">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <elements>
+        <list id="blocked_tools_Elem" key="SOFTWARE\Policies\AutoApply\blocked_tools" valuePrefix="" />
+      </elements>
+    </policy>
+    <policy name="daily_application_limit" class="Machine" displayName="$(string.daily_application_limit)" explainText="$(string.daily_application_limit_Explain)" presentation="$(presentation.daily_application_limit_Pres)" key="SOFTWARE\Policies\AutoApply">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <elements>
+        <decimal id="daily_application_limit_Elem" valueName="daily_application_limit" minValue="0" maxValue="100000" />
+      </elements>
+    </policy>
+    <policy name="disable_research_collection" class="Machine" displayName="$(string.disable_research_collection)" explainText="$(string.disable_research_collection_Explain)" key="SOFTWARE\Policies\AutoApply" valueName="disable_research_collection">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="force_headless" class="Machine" displayName="$(string.force_headless)" explainText="$(string.force_headless_Explain)" key="SOFTWARE\Policies\AutoApply" valueName="force_headless">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="force_humanization" class="Machine" displayName="$(string.force_humanization)" explainText="$(string.force_humanization_Explain)" key="SOFTWARE\Policies\AutoApply" valueName="force_humanization">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="max_applications_per_session" class="Machine" displayName="$(string.max_applications_per_session)" explainText="$(string.max_applications_per_session_Explain)" presentation="$(presentation.max_applications_per_session_Pres)" key="SOFTWARE\Policies\AutoApply">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <elements>
+        <decimal id="max_applications_per_session_Elem" valueName="max_applications_per_session" minValue="0" maxValue="100000" />
+      </elements>
+    </policy>
+    <policy name="min_action_delay_seconds" class="Machine" displayName="$(string.min_action_delay_seconds)" explainText="$(string.min_action_delay_seconds_Explain)" presentation="$(presentation.min_action_delay_seconds_Pres)" key="SOFTWARE\Policies\AutoApply">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <elements>
+        <text id="min_action_delay_seconds_Elem" valueName="min_action_delay_seconds" required="true" />
+      </elements>
+    </policy>
+    <policy name="motion_profile" class="Machine" displayName="$(string.motion_profile)" explainText="$(string.motion_profile_Explain)" presentation="$(presentation.motion_profile_Pres)" key="SOFTWARE\Policies\AutoApply">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <elements>
+        <text id="motion_profile_Elem" valueName="motion_profile" required="true" />
+      </elements>
+    </policy>
+    <policy name="search_platforms" class="Machine" displayName="$(string.search_platforms)" explainText="$(string.search_platforms_Explain)" presentation="$(presentation.search_platforms_Pres)" key="SOFTWARE\Policies\AutoApply">
+      <parentCategory ref="AutoApplyCategory" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <elements>
+        <list id="search_platforms_Elem" key="SOFTWARE\Policies\AutoApply\search_platforms" valuePrefix="" />
+      </elements>
+    </policy>
+  </policies>
+</policyDefinitions>

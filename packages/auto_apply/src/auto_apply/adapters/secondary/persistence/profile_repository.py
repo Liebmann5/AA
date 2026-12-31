@@ -23,19 +23,46 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from auto_apply.adapters.secondary.persistence.policy_manager import PolicyManager
+import auto_apply.domain.config as _domain_config
+from auto_apply.adapters.secondary.persistence.policy_manager import (
+    PolicyManager,
+    get_active_policy_bundle,
+)
 from auto_apply.adapters.secondary.security.data_protection import DataVault
-from auto_apply.domain.config import PROFILES_DIR
+from auto_apply.domain.models.policy import AdminPolicy
 from auto_apply.domain.models.profile import UserProfile
 from auto_apply.domain.options.models import PolicyViolationError
+from auto_apply.domain.services.profile_seeding import (
+    apply_recommended_defaults_to_profile_dict,
+)
 from auto_apply.resources.assets_manager import AssetsManager
 
 if TYPE_CHECKING:
-    pass
+    from auto_apply.domain.config import PROFILES_DIR
 
 logger = logging.getLogger(__name__)
+
+
+def _current_profiles_dir() -> Path:
+    override = globals().get("PROFILES_DIR")
+    if isinstance(override, Path):
+        return override
+    return _domain_config.PROFILES_DIR
+
+
+def __getattr__(name: str) -> Any:
+    if name == "PROFILES_DIR":
+        return _current_profiles_dir()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+class _UnsetRecommendedPolicy:
+    """Sentinel distinguishing omitted recommended_policy from explicit None."""
+
+
+_UNSET_RECOMMENDED_POLICY = _UnsetRecommendedPolicy()
 
 
 class ProfileRepository:
@@ -54,8 +81,10 @@ class ProfileRepository:
 
     def __init__(
         self,
-        storage_dir: Path = PROFILES_DIR,
+        storage_dir: Path | None = None,
         master_password: str | None = None,
+        *,
+        recommended_policy: AdminPolicy | None | _UnsetRecommendedPolicy = _UNSET_RECOMMENDED_POLICY,
     ) -> None:
         """Initialise the repository.
 
@@ -64,17 +93,35 @@ class ProfileRepository:
                              Defaults to the portable PROFILES_DIR from config.
             master_password: Optional AES-256 password. Pass None (or empty
                              string) to skip encryption entirely.
+            recommended_policy: Optional recommended-tier policy defaults used
+                             only when seeding a brand-new first-run profile.
+                             Pass None explicitly to disable seeding; omit to
+                             use the active startup policy bundle's recommended
+                             policy if present.
         """
-        self.storage_dir = storage_dir
+        self.storage_dir = (
+            storage_dir if storage_dir is not None else _current_profiles_dir()
+        )
+        self._recommended_policy: AdminPolicy | None | _UnsetRecommendedPolicy = (
+            recommended_policy
+        )
 
         # Empty string == no password == no vault
         self.vault: DataVault | None = (
-            DataVault(master_password=master_password, storage_dir=storage_dir)
+            DataVault(master_password=master_password, storage_dir=self.storage_dir)
             if master_password
             else None
         )
 
         self._ensure_storage_ready()
+
+    def _active_recommended_policy(self) -> AdminPolicy | None:
+        if not isinstance(self._recommended_policy, _UnsetRecommendedPolicy):
+            return self._recommended_policy
+        active_bundle = get_active_policy_bundle()
+        if active_bundle is not None:
+            return active_bundle.recommended
+        return None
 
     # ------------------------------------------------------------------
     # Storage bootstrap
@@ -94,12 +141,26 @@ class ProfileRepository:
             ) from exc
 
     def _seed_default_profile(self) -> None:
-        """Copy the bundled template asset into storage, or write a minimal fallback."""
+        """Copy the bundled template asset into storage (applying recommended defaults), or write a minimal fallback."""
         destination = self.storage_dir / "default_profile.json"
+        rec_policy = self._active_recommended_policy()
         try:
             template_source = AssetsManager.get_template_path()
             if template_source.exists():
-                shutil.copy(template_source, destination)
+                if rec_policy is not None and not rec_policy.is_mandatory:
+                    template_dict = json.loads(
+                        template_source.read_text(encoding="utf-8")
+                    )
+                    seeded_dict = apply_recommended_defaults_to_profile_dict(
+                        template_dict,
+                        rec_policy,
+                    )
+                    self._atomic_write_text(
+                        destination,
+                        json.dumps(seeded_dict, indent=2) + "\n",
+                    )
+                else:
+                    shutil.copy(template_source, destination)
                 logger.info("Created default profile at: %s", destination)
             else:
                 logger.warning("Template asset missing — writing minimal fallback.")
@@ -109,7 +170,7 @@ class ProfileRepository:
 
     def _write_fallback_profile(self, destination: Path) -> None:
         """Write a hard-coded minimal profile when the template asset is absent."""
-        minimal: dict = {
+        minimal: dict[str, Any] = {
             "profile_name": "Default",
             "personal_info": {
                 "first_name": "New",
@@ -128,8 +189,12 @@ class ProfileRepository:
                 "desired_job_titles": ["Software Engineer"],
             },
         }
+        seeded_minimal = apply_recommended_defaults_to_profile_dict(
+            minimal,
+            self._active_recommended_policy(),
+        )
         with open(destination, "w", encoding="utf-8") as fh:
-            json.dump(minimal, fh, indent=2)
+            json.dump(seeded_minimal, fh, indent=2)
 
     # ------------------------------------------------------------------
     # Public API

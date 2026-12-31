@@ -37,7 +37,6 @@ from pydantic import (
     field_validator,
 )
 
-from auto_apply.domain.config import CHECKPOINTS_DIR
 from auto_apply.domain.models.motion_profile import (
     MOTION_PROFILE_NAMES,
     MotionConfig,
@@ -850,6 +849,8 @@ class UserProfile(BaseModel):
         Returns:
             Path: e.g. <dev_data>/checkpoints/Bruce-Engineer
         """
+        from auto_apply.domain.config import CHECKPOINTS_DIR  # noqa: PLC0415
+
         return CHECKPOINTS_DIR / self.profile_name
 
     @property
@@ -962,6 +963,6 @@ class UserProfile(BaseModel):
             pol = self.politeness
             result["respect_robots_txt"] = pol.respect_robots_txt
             if hasattr(pol, "default_delay") and pol.default_delay is not None:
-                result["min_action_delay_ms"] = int(pol.default_delay * 1000)
+                result["min_action_delay_ms"] = int(round(pol.default_delay * 1000))
 
         return result

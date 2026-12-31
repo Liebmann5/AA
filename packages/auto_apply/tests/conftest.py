@@ -154,9 +154,42 @@ def _no_real_research_secrets(monkeypatch, tmp_path):
     provisioned the real salt through a module-global path (e.g.
     test_admin_prohibition_wins_over_grant's plain grant), and an export
     minted the real key (test_detector_accounting's key-less exporter)."""
+    import sys
     import auto_apply.domain.config as domain_config
     from auto_apply.domain.services import research_identity
     from auto_apply.infrastructure import composition_root
+
+    def _purge_stale_path_attrs() -> None:
+        from auto_apply.infrastructure.policy_bootstrap import (
+            reset_policy_bootstrap_state,
+        )
+
+        reset_policy_bootstrap_state()
+        domain_config.reset_runtime_paths()
+        for mod_name in (
+            "auto_apply.infrastructure.composition_root",
+            "auto_apply.adapters.secondary.persistence.database",
+            "auto_apply.adapters.secondary.persistence.profile_repository",
+            "auto_apply.infrastructure.logging_setup",
+            "auto_apply.infrastructure.resilient_driver",
+            "auto_apply.infrastructure.registry",
+            "auto_apply.application.agent.orchestrator",
+            "auto_apply.application.services.session_controller",
+            "auto_apply.application.services.query_builder",
+            "auto_apply.adapters.primary.cli.research_consent_screen",
+            "auto_apply.adapters.primary.gui.research_window",
+            "auto_apply.adapters.primary.gui.app",
+        ):
+            mod = sys.modules.get(mod_name)
+            if mod is not None:
+                for attr in (
+                    *domain_config.DYNAMIC_PATH_NAMES,
+                    "_GEO_DB_PATH",
+                    "DEFAULT_RECENT_PATH",
+                ):
+                    mod.__dict__.pop(attr, None)
+
+    _purge_stale_path_attrs()
 
     real_salt = domain_config.RESEARCH_SALT_PATH
     real_key = domain_config.PROVENANCE_KEY_PATH
@@ -214,6 +247,7 @@ def _no_real_research_secrets(monkeypatch, tmp_path):
 
     yield
 
+    _purge_stale_path_attrs()
     research_identity.configure_salt_file_reader(None)
     changed = []
     if real_salt.exists() != salt_existed:

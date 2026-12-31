@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>AutoApply Enterprise Policy Definitions</displayName>
+  <description>Generated from AutoApply OPTION_CATALOG (enforced locks only).</description>
+  <resources>
+    <stringTable>
+      <string id="AutoApplyCategory">AutoApply</string>
+      <string id="SupportedOnWindows">Windows 10 / Windows Server 2019 or later</string>
+      <string id="allow_audit_discovery">allow_audit_discovery</string>
+      <string id="allow_audit_discovery_Explain">Option developer.audit_discovery — safest default: False (default). Disables verbose per-query discovery math audit JSONL dumps by default so normal runs avoid extra disk writes and query-term artifacts.</string>
+      <string id="allow_custom_browser_binaries">allow_custom_browser_binaries</string>
+      <string id="allow_custom_browser_binaries_Explain">Option policy.allow_custom_browser_binaries — safest default: True (default). Permits user-supplied portable browser binary paths on personal setups while enabling device policy to require system-installed browsers.</string>
+      <string id="allow_debug_unredacted_console">allow_debug_unredacted_console</string>
+      <string id="allow_debug_unredacted_console_Explain">Option policy.allow_debug_unredacted_console — safest default: False (default). Keeps personal-data redaction active on terminal console output by default so sensitive profile values are not exposed on screen.</string>
+      <string id="allow_environment_overrides">allow_environment_overrides</string>
+      <string id="allow_environment_overrides_Explain">Option policy.allow_environment_overrides — safest default: True (default). Allows standard AA_* environment overrides on personal and portable setups while enabling device policy to disable environment overrides.</string>
+      <string id="allow_plaintext_export">allow_plaintext_export</string>
+      <string id="allow_plaintext_export_Explain">Option policy.allow_plaintext_export — safest default: True (default). Permits user-confirmed profile export with an explicit plaintext warning on personal devices while allowing shared-device policy to forbid plaintext.</string>
+      <string id="allowed_browsers">allowed_browsers</string>
+      <string id="allowed_browsers_Explain">Option preferred_browser_order — safest default: ['chrome', 'firefox', 'edge', 'safari'] (default). Orders mainstream browsers from widest ATS compatibility downward while allowing automatic fallback to whichever browser the host already has.</string>
+      <string id="allowed_domains">allowed_domains</string>
+      <string id="allowed_domains_Explain">Option policy.allowed_domains — safest default: [] (default). Imposes no domain allowlist by default so general job discovery works out of the box while allowing policy to restrict visits to approved hosts.</string>
+      <string id="blocked_domains">blocked_domains</string>
+      <string id="blocked_domains_Explain">Option policy.blocked_domains — safest default: [] (default). Blocks zero domains by default while allowing policy to forbid visits and redirect landings on prohibited hosts before any page is used.</string>
+      <string id="blocked_tools">blocked_tools</string>
+      <string id="blocked_tools_Explain">Option framework_order — safest default: ['playwright', 'selenium', 'camoufox'] (default). Prefers standard automation drivers in deterministic fallback order without requiring any non-default driver when unavailable.</string>
+      <string id="daily_application_limit">daily_application_limit</string>
+      <string id="daily_application_limit_Explain">Option daily_application_limit — safest default: 50 (default). Bounds total applications across all sessions in a local calendar day to 50 to prevent account blocks and review fatigue.</string>
+      <string id="disable_research_collection">disable_research_collection</string>
+      <string id="disable_research_collection_Explain">Option enable_research_collection — safest default: True (default). Allows the local research consent prompt to be offered while keeping actual signal collection strictly off until explicit user consent is granted.</string>
+      <string id="force_headless">force_headless</string>
+      <string id="force_headless_Explain">Option headless_mode — safest default: False (default). Shows the live browser window by default so the user can observe every navigation, inspect filled answers, and intervene on challenges.</string>
+      <string id="force_humanization">force_humanization</string>
+      <string id="force_humanization_Explain">Option enable_human_timing — safest default: True (default). Keeps realistic human pacing active by default so rapid-fire requests do not overload employer portals or flag the user's IP address.</string>
+      <string id="max_applications_per_session">max_applications_per_session</string>
+      <string id="max_applications_per_session_Explain">Option max_applications_per_session — safest default: 25 (default). Caps any single run at 25 applications so one unattended or misconfigured session cannot send bulk submissions across employers.</string>
+      <string id="min_action_delay_seconds">min_action_delay_seconds</string>
+      <string id="min_action_delay_seconds_Explain">Option min_action_delay_ms — safest default: 500 (default). Enforces at least a 500 ms pause (800 ms on low-resource hardware) between page actions to prevent UI race conditions and server bursts.</string>
+      <string id="motion_profile">motion_profile</string>
+      <string id="motion_profile_Explain">Option motion.profile — safest default: human (default). Uses natural human pointer and scroll pacing by default rather than instantaneous synthetic jumps that trigger anti-automation blocks.</string>
+      <string id="search_platforms">search_platforms</string>
+      <string id="search_platforms_Explain">Option discovery.ats_platforms — safest default: [] (default). Targets zero site-restricted ATS platforms until the user or policy explicitly selects verified platforms.</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="allowed_browsers_Pres">
+        <listBox refId="allowed_browsers_Elem">allowed_browsers</listBox>
+      </presentation>
+      <presentation id="allowed_domains_Pres">
+        <listBox refId="allowed_domains_Elem">allowed_domains</listBox>
+      </presentation>
+      <presentation id="blocked_domains_Pres">
+        <listBox refId="blocked_domains_Elem">blocked_domains</listBox>
+      </presentation>
+      <presentation id="blocked_tools_Pres">
+        <listBox refId="blocked_tools_Elem">blocked_tools</listBox>
+      </presentation>
+      <presentation id="daily_application_limit_Pres">
+        <decimalTextBox refId="daily_application_limit_Elem">daily_application_limit</decimalTextBox>
+      </presentation>
+      <presentation id="max_applications_per_session_Pres">
+        <decimalTextBox refId="max_applications_per_session_Elem">max_applications_per_session</decimalTextBox>
+      </presentation>
+      <presentation id="min_action_delay_seconds_Pres">
+        <textBox refId="min_action_delay_seconds_Elem"><label>min_action_delay_seconds</label></textBox>
+      </presentation>
+      <presentation id="motion_profile_Pres">
+        <textBox refId="motion_profile_Elem"><label>motion_profile</label></textBox>
+      </presentation>
+      <presentation id="search_platforms_Pres">
+        <listBox refId="search_platforms_Elem">search_platforms</listBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

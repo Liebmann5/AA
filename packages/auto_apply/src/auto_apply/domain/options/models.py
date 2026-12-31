@@ -1,12 +1,14 @@
 """Pure standard-library value objects for option specifications and provenance.
 
 Defines immutable option contracts, external-provider compliance specifications,
-and per-option resolution provenance records with zero external dependencies.
+install trust tiers, policy validation exceptions, and per-option resolution
+provenance records with zero external dependencies.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from types import MappingProxyType
 from typing import Any, Literal, Mapping, TypeAlias
 
@@ -70,12 +72,54 @@ ProviderAuthScheme: TypeAlias = Literal[
     "oauth_pkce",
 ]
 
+RecommendedOutcomeStatus: TypeAlias = Literal[
+    "APPLIED",
+    "OVERRIDDEN_BY_PROFILE",
+    "NOT_APPLIED",
+]
+
+
+class InstallTrustTier(str, Enum):
+    """Evidence-based classification of the running AutoApply installation."""
+
+    OS_ENFORCED = "OS_ENFORCED"
+    HOST_PERSONAL = "HOST_PERSONAL"
+    PORTABLE_OWNER = "PORTABLE_OWNER"
+    DEV_CHECKOUT = "DEV_CHECKOUT"
+
+
 POLICY_CONFLICT_EXIT_CODE: int = 78
 
-# Honest policy-source identifier for the application-folder policy file, which
-# resides in the application directory and is not protected by an OS kernel ACL
-# on user-writable installations.
+# Canonical policy-source identifiers assigned strictly by the verified loader
+# (never trusted from incoming JSON/plist fields).
+WINDOWS_HKLM_POLICY_SOURCE: str = "windows_hklm_registry"
+MACOS_MANAGED_PREFS_POLICY_SOURCE: str = "macos_managed_preferences"
+MACOS_LIBRARY_POLICY_SOURCE: str = "macos_library_policies"
+LINUX_ETC_POLICY_SOURCE: str = "linux_etc_policies"
+ADMIN_PROTECTED_APP_FOLDER_POLICY_SOURCE: str = "app_folder_policy_file_admin_protected"
 UNPROTECTED_APP_FOLDER_POLICY_SOURCE: str = "app_folder_policy_file_unprotected"
+PROGRAMDATA_POLICY_SOURCE: str = "programdata_policy_file"
+MACOS_APP_SUPPORT_REC_POLICY_SOURCE: str = "macos_app_support_policy_file"
+XDG_SYSTEM_REC_POLICY_SOURCE: str = "xdg_system_policy_file"
+USER_CONFIG_POLICY_SOURCE: str = "user_config_policy_file"
+MANAGED_ROOT_REC_POLICY_SOURCE: str = "managed_root_policy_file"
+
+MANDATORY_OS_POLICY_SOURCES: frozenset[str] = frozenset(
+    {
+        WINDOWS_HKLM_POLICY_SOURCE,
+        MACOS_MANAGED_PREFS_POLICY_SOURCE,
+        MACOS_LIBRARY_POLICY_SOURCE,
+        LINUX_ETC_POLICY_SOURCE,
+        ADMIN_PROTECTED_APP_FOLDER_POLICY_SOURCE,
+    }
+)
+
+TRUST_TIER_FALSE_ON_OS_ENFORCED_KEYS: frozenset[str] = frozenset(
+    {
+        "policy.allow_environment_overrides",
+        "policy.allow_custom_browser_binaries",
+    }
+)
 
 
 def _format_default_value(value: Any) -> str:
@@ -131,9 +175,25 @@ class OptionSpec:
                 f"Planned OptionSpec({self.key!r}) must declare planned_owner"
             )
 
-    def format_default_label(self) -> str:
+    def effective_default_for_tier(
+        self,
+        trust_tier: InstallTrustTier | None = None,
+    ) -> Any:
+        """Return the safest default for the active installation trust tier."""
+        if (
+            trust_tier == InstallTrustTier.OS_ENFORCED
+            and self.key in TRUST_TIER_FALSE_ON_OS_ENFORCED_KEYS
+        ):
+            return False
+        return self.default
+
+    def format_default_label(
+        self,
+        trust_tier: InstallTrustTier | None = None,
+    ) -> str:
         """Render the option's safest default value with the explicit default label."""
-        return f"{_format_default_value(self.default)} (default)"
+        val = self.effective_default_for_tier(trust_tier)
+        return f"{_format_default_value(val)} (default)"
 
 
 @dataclass(frozen=True)
@@ -190,41 +250,109 @@ class ResolvedOptionValue:
     status: OptionStatus = "active"
 
 
+@dataclass(frozen=True)
+class UnknownPolicyKeyRecord:
+    """Records an unknown policy key stripped under allow_unknown_future_keys=True."""
+
+    key: str
+    policy_source: str
+
+
+@dataclass(frozen=True)
+class RecommendedKeyOutcome:
+    """Reports how one key from a recommended-tier policy was handled."""
+
+    policy_key: str
+    option_key: str | None
+    status: RecommendedOutcomeStatus
+    reason: str
+
+
 class PolicyViolationError(Exception):
     """Raised when a runtime action violates an active policy or mode boundary."""
 
 
-class PolicyLockConflictError(Exception):
-    """Raised when an explicit CLI flag conflicts with an active policy lock."""
+class PolicyBootstrapError(Exception):
+    """Base error for fail-closed mandatory OS policy load or validation failures."""
 
     exit_code: int = POLICY_CONFLICT_EXIT_CODE
 
-    def __init__(self, *, flag: str, policy_key: str, locked_value: Any) -> None:
-        self.flag = flag
-        self.policy_key = policy_key
-        self.locked_value = locked_value
-        message = (
-            f"Refusing run: CLI flag {flag} conflicts with active policy lock "
-            f"{policy_key}={locked_value!r}"
-        )
+    def __init__(self, message: str, *, policy_source: str = "mandatory_policy") -> None:
+        self.policy_source = policy_source
         super().__init__(message)
 
 
+class PolicyPermissionError(PolicyBootstrapError):
+    """Raised when a mandatory OS policy store has unsafe ownership, ACL, or symlinks."""
+
+
+class PolicySyntaxError(PolicyBootstrapError):
+    """Raised when a mandatory OS policy store contains malformed JSON/plist/registry syntax."""
+
+
+class PolicySchemaError(PolicyBootstrapError):
+    """Raised when a mandatory OS policy store has invalid value types, ranges, or unknown keys."""
+
+
+class PolicyLockConflictError(PolicyBootstrapError):
+    """Raised when an explicit CLI flag or unverifiable override conflicts with an active lock."""
+
+    exit_code: int = POLICY_CONFLICT_EXIT_CODE
+
+    def __init__(
+        self,
+        *,
+        flag: str,
+        policy_key: str,
+        locked_value: Any,
+        policy_source: str = "mandatory_policy",
+        detail: str | None = None,
+    ) -> None:
+        self.flag = flag
+        self.policy_key = policy_key
+        self.locked_value = locked_value
+        message = detail or (
+            f"Refusing run: CLI flag {flag} conflicts with active policy lock "
+            f"{policy_key}={locked_value!r}"
+        )
+        super().__init__(message, policy_source=policy_source)
+
+
 __all__ = (
+    "ADMIN_PROTECTED_APP_FOLDER_POLICY_SOURCE",
     "ExternalProviderSpec",
+    "InstallTrustTier",
+    "LINUX_ETC_POLICY_SOURCE",
     "LockKind",
+    "MACOS_APP_SUPPORT_REC_POLICY_SOURCE",
+    "MACOS_LIBRARY_POLICY_SOURCE",
+    "MACOS_MANAGED_PREFS_POLICY_SOURCE",
+    "MANAGED_ROOT_REC_POLICY_SOURCE",
+    "MANDATORY_OS_POLICY_SOURCES",
     "OptionAudience",
     "OptionScope",
     "OptionSourceLayer",
     "OptionSpec",
     "OptionStatus",
     "POLICY_CONFLICT_EXIT_CODE",
+    "PROGRAMDATA_POLICY_SOURCE",
+    "PolicyBootstrapError",
     "PolicyLockConflictError",
+    "PolicyPermissionError",
+    "PolicySchemaError",
+    "PolicySyntaxError",
     "PolicyViolationError",
     "ProviderAuthScheme",
     "ProviderComplianceMeta",
     "ProviderTier",
+    "RecommendedKeyOutcome",
+    "RecommendedOutcomeStatus",
     "ResolvedOptionValue",
+    "TRUST_TIER_FALSE_ON_OS_ENFORCED_KEYS",
     "UNPROTECTED_APP_FOLDER_POLICY_SOURCE",
+    "USER_CONFIG_POLICY_SOURCE",
+    "UnknownPolicyKeyRecord",
     "ValueKind",
+    "WINDOWS_HKLM_POLICY_SOURCE",
+    "XDG_SYSTEM_REC_POLICY_SOURCE",
 )

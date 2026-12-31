@@ -152,3 +152,170 @@ jobs:
           find "$RUNNER_TEMP/aa" | head -40
           echo "uninstall left $RUNNER_TEMP/aa behind" >&2
           exit 1
+
+  # Real OS-native mandatory policy store verification on Windows (HKLM),
+  # Linux (/etc/auto_apply/policies/policies.json), and macOS (Managed
+  # Preferences plist + /Library/Application Support/AutoApply/policies).
+  # Always cleans up its elevated test stores and verifies clean state.
+  os-policy:
+    name: os-policy - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install uv and Python 3.12
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+
+      - name: Sync workspace dependencies
+        run: uv sync
+
+      - name: Exercise real HKLM mandatory policy store (Windows)
+        if: runner.os == 'Windows'
+        working-directory: packages/auto_apply
+        shell: pwsh
+        run: |
+          $key = "HKLM:\SOFTWARE\Policies\AutoApply"
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name "force_headless" -PropertyType DWord -Value 1 -Force | Out-Null
+          New-ItemProperty -Path $key -Name "max_applications_per_session" -PropertyType DWord -Value 15 -Force | Out-Null
+          New-ItemProperty -Path $key -Name "allow_debug_unredacted_console" -PropertyType DWord -Value 0 -Force | Out-Null
+
+          $out = uv run python -m auto_apply --check-policy
+          if ($LASTEXITCODE -ne 0) { throw "check-policy failed with exit $LASTEXITCODE" }
+          $joined = ($out -join "`n")
+          if ($joined -notmatch "Mandatory OS Policy: active" -or $joined -notmatch "windows_hklm_registry") {
+            throw "Unexpected check-policy output:`n$joined"
+          }
+
+          $PSNativeCommandUseErrorActionPreference = $false
+          uv run python -m auto_apply --debug
+          $debugRc = $LASTEXITCODE
+          if ($debugRc -ne 78) { throw "Expected exit 78 on locked --debug, got $debugRc" }
+
+          New-ItemProperty -Path $key -Name "unknown_ci_key" -PropertyType DWord -Value 1 -Force | Out-Null
+          $badOut = uv run python -m auto_apply --check-policy
+          $badRc = $LASTEXITCODE
+          if ($badRc -ne 78) { throw "Expected exit 78 on unknown HKLM key, got $badRc" }
+          if (($badOut -join "`n") -notmatch "unknown_ci_key") {
+            throw "Expected unknown_ci_key in diagnostic output"
+          }
+          $global:LASTEXITCODE = 0
+          exit 0
+
+      - name: Clean up HKLM mandatory policy store and verify (Windows)
+        if: always() && runner.os == 'Windows'
+        working-directory: packages/auto_apply
+        shell: pwsh
+        run: |
+          $key = "HKLM:\SOFTWARE\Policies\AutoApply"
+          if (Test-Path $key) {
+            Remove-Item -Path $key -Recurse -Force
+          }
+          $cleanOut = uv run python -m auto_apply --check-policy
+          if ($LASTEXITCODE -ne 0) { throw "Post-cleanup check-policy exited $LASTEXITCODE" }
+          if (($cleanOut -join "`n") -notmatch "Mandatory OS Policy: none") {
+            throw "HKLM cleanup incomplete:`n$($cleanOut -join "`n")"
+          }
+
+      - name: Exercise real /etc mandatory policy store and permission checks (Linux)
+        if: runner.os == 'Linux'
+        working-directory: packages/auto_apply
+        run: |
+          sudo mkdir -p /etc/auto_apply/policies
+          sudo chown root:root /etc/auto_apply /etc/auto_apply/policies
+          sudo chmod 755 /etc/auto_apply /etc/auto_apply/policies
+          printf '{"force_headless": true, "max_applications_per_session": 15, "allow_debug_unredacted_console": false}\n' | sudo tee /etc/auto_apply/policies/policies.json >/dev/null
+          sudo chown root:root /etc/auto_apply/policies/policies.json
+          sudo chmod 644 /etc/auto_apply/policies/policies.json
+
+          out="$(uv run python -m auto_apply --check-policy)"
+          printf '%s\n' "$out" | grep -F "Mandatory OS Policy: active"
+          printf '%s\n' "$out" | grep -F "linux_etc_policies"
+
+          set +e
+          uv run python -m auto_apply --debug
+          rc=$?
+          set -e
+          test "$rc" -eq 78
+
+          sudo chmod 666 /etc/auto_apply/policies/policies.json
+          set +e
+          uv run python -m auto_apply --check-policy
+          rc=$?
+          set -e
+          test "$rc" -eq 78
+
+          printf '{"force_headless": true}\n' > "$RUNNER_TEMP/untrusted_policy.json"
+          sudo rm -f /etc/auto_apply/policies/policies.json
+          sudo ln -s "$RUNNER_TEMP/untrusted_policy.json" /etc/auto_apply/policies/policies.json
+          set +e
+          uv run python -m auto_apply --check-policy
+          rc=$?
+          set -e
+          test "$rc" -eq 78
+
+      - name: Clean up /etc mandatory policy store and verify (Linux)
+        if: always() && runner.os == 'Linux'
+        working-directory: packages/auto_apply
+        run: |
+          sudo rm -rf /etc/auto_apply "$RUNNER_TEMP/untrusted_policy.json"
+          out="$(uv run python -m auto_apply --check-policy)"
+          printf '%s\n' "$out" | grep -F "Mandatory OS Policy: none"
+
+      - name: Exercise real Managed Preferences and Application Support stores (macOS)
+        if: runner.os == 'macOS'
+        working-directory: packages/auto_apply
+        run: |
+          sudo mkdir -p "/Library/Managed Preferences"
+          sudo chown root:wheel "/Library/Managed Preferences"
+          sudo chmod 755 "/Library/Managed Preferences"
+          uv run python -c 'import pathlib, plistlib; pathlib.Path(r"'"$RUNNER_TEMP"'/test.plist").write_bytes(plistlib.dumps({"force_headless": True, "max_applications_per_session": 15, "allow_debug_unredacted_console": False}))'
+          sudo cp "$RUNNER_TEMP/test.plist" "/Library/Managed Preferences/org.autoapply.AutoApply.plist"
+          sudo chown root:wheel "/Library/Managed Preferences/org.autoapply.AutoApply.plist"
+          sudo chmod 644 "/Library/Managed Preferences/org.autoapply.AutoApply.plist"
+
+          out="$(uv run python -m auto_apply --check-policy)"
+          printf '%s\n' "$out" | grep -F "Mandatory OS Policy: active"
+          printf '%s\n' "$out" | grep -F "macos_managed_preferences"
+
+          set +e
+          uv run python -m auto_apply --debug
+          rc=$?
+          set -e
+          test "$rc" -eq 78
+
+          sudo rm -f "/Library/Managed Preferences/org.autoapply.AutoApply.plist"
+
+          sudo mkdir -p "/Library/Application Support/AutoApply/policies"
+          sudo chown root:wheel "/Library/Application Support/AutoApply" "/Library/Application Support/AutoApply/policies"
+          sudo chmod 755 "/Library/Application Support/AutoApply" "/Library/Application Support/AutoApply/policies"
+          printf '{"force_headless": true, "max_applications_per_session": 15}\n' | sudo tee "/Library/Application Support/AutoApply/policies/policies.json" >/dev/null
+          sudo chown root:wheel "/Library/Application Support/AutoApply/policies/policies.json"
+          sudo chmod 644 "/Library/Application Support/AutoApply/policies/policies.json"
+
+          out2="$(uv run python -m auto_apply --check-policy)"
+          printf '%s\n' "$out2" | grep -F "Mandatory OS Policy: active"
+          printf '%s\n' "$out2" | grep -F "macos_library_policies"
+
+          sudo chmod 666 "/Library/Application Support/AutoApply/policies/policies.json"
+          set +e
+          uv run python -m auto_apply --check-policy
+          rc=$?
+          set -e
+          test "$rc" -eq 78
+
+      - name: Clean up macOS mandatory policy stores and verify (macOS)
+        if: always() && runner.os == 'macOS'
+        working-directory: packages/auto_apply
+        run: |
+          sudo rm -rf "/Library/Managed Preferences/org.autoapply.AutoApply.plist" "/Library/Application Support/AutoApply" "$RUNNER_TEMP/test.plist"
+          out="$(uv run python -m auto_apply --check-policy)"
+          printf '%s\n' "$out" | grep -F "Mandatory OS Policy: none"

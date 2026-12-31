@@ -2,10 +2,27 @@ import functools
 import logging
 import threading
 import time
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
-from auto_apply.domain.config import LOG_DIR
+import auto_apply.domain.config as _domain_config
 from auto_apply.domain.models.motion import MotionCapabilities, MotionPlan
+
+if TYPE_CHECKING:
+    from auto_apply.domain.config import LOG_DIR
+
+
+def _current_log_dir() -> Path:
+    override = globals().get("LOG_DIR")
+    if isinstance(override, Path):
+        return override
+    return _domain_config.LOG_DIR
+
+
+def __getattr__(name: str) -> Any:
+    if name == "LOG_DIR":
+        return _current_log_dir()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 from auto_apply.domain.options.models import PolicyViolationError
 from auto_apply.domain.ports.browser_port import BrowserInterface, ElementInterface
 from auto_apply.domain.services.navigation_landing import Landing, check_landing
@@ -118,7 +135,7 @@ class ResilientDriver(BrowserInterface):
                 raise
             except Exception as e:
                 logger.error("Navigation failed: %s", e)
-                self.save_screenshot(str(LOG_DIR / f"error_nav_{int(time.time())}.png"))
+                self.save_screenshot(str(_current_log_dir() / f"error_nav_{int(time.time())}.png"))
                 raise e
 
     def navigate_with_timeout_recovery(

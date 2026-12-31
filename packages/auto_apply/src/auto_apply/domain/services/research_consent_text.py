@@ -143,7 +143,7 @@ WITHDRAW_TITLE = "Withdraw Research Participation?"
 
 WITHDRAW_BODY = """This will stop all future research data collection immediately.
 
-[ ] Also delete all data collected so far (recommended)
+[ ] Also delete all data collected so far (default)
 
 If checked, ALL research data linked to your sessions — every anonymized
 signal, salary, form, discovery and detector record — is deleted

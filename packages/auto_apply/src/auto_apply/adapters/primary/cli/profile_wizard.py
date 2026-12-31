@@ -68,10 +68,14 @@ from typing import Any
 from pydantic import ValidationError
 
 from auto_apply.adapters.primary.cli.settings_screen import ask_answer_settings
+from auto_apply.domain.models.policy import AdminPolicy
 from auto_apply.domain.models.profile import (
     AnswerPreferences,
     ApplicationConfig,
     UserProfile,
+)
+from auto_apply.domain.services.profile_seeding import (
+    apply_recommended_defaults_to_profile_dict,
 )
 
 
@@ -263,6 +267,8 @@ def run_profile_wizard(
     prefill: dict | None = None,
     target_path: Path | None = None,
     save: Callable[[UserProfile, Path | None], object] | None = None,
+    *,
+    recommended_policy: AdminPolicy | None = None,
 ) -> Path | None:
     """Interactively create or repair a user profile. Returns the saved path.
 
@@ -300,10 +306,17 @@ def run_profile_wizard(
         print("  (Press Ctrl+C at any time to exit)")  # noqa: T201
     print("═" * 60 + "\n")  # noqa: T201
 
-    pf_personal = (prefill or {}).get("personal_info", {}) or {}
-    pf_links = (prefill or {}).get("links", {}) or {}
-    pf_search = (prefill or {}).get("search_preferences", {}) or {}
-    pf_config = (prefill or {}).get("app_config", {}) or {}
+    seeded_new: dict[str, Any] = (
+        apply_recommended_defaults_to_profile_dict({}, recommended_policy)
+        if prefill is None
+        else {}
+    )
+    base_source = prefill if prefill is not None else seeded_new
+
+    pf_personal = base_source.get("personal_info", {}) or {}
+    pf_links = base_source.get("links", {}) or {}
+    pf_search = base_source.get("search_preferences", {}) or {}
+    pf_config = base_source.get("app_config", {}) or {}
 
     print("── Personal Information ─────────────────────────────────────")  # noqa: T201
     first_name = prompt(
@@ -410,7 +423,7 @@ def run_profile_wizard(
     print()  # noqa: T201
     print("── Behaviour ─────────────────────────────────────────────────────")  # noqa: T201
     print("  How should AA move the pointer and scroll the page?")  # noqa: T201
-    print("    natural — like a person (recommended)")  # noqa: T201
+    print("    natural — like a person (default)")  # noqa: T201
     print("    careful — slower, hardest to detect")  # noqa: T201
     print("    instant — no human pacing (tests only)")  # noqa: T201
     pf_motion = str(pf_config.get("motion_profile") or "")
@@ -430,7 +443,7 @@ def run_profile_wizard(
     # fields the GUI's Accessibility tab writes; an answer equal to the
     # default is stored as "inherit" (None), except the screen-reader
     # answer, which is stored either way so a "no" outranks the OS hint.
-    pf_a11y = dict((prefill or {}).get("accessibility_preferences") or {})
+    pf_a11y = dict(base_source.get("accessibility_preferences") or {})
     print()  # noqa: T201
     print("── Accessibility ─────────────────────────────────────────────────")  # noqa: T201
     print("  These settings change how AA works with you. AA never asks why,")  # noqa: T201
@@ -455,26 +468,29 @@ def run_profile_wizard(
     # ── Answers (docs/adr/026): which answers AA may send without showing
     # you first, and when it shows them. The same choices, words and save
     # rule as the GUI (application/services/answer_settings).
-    answer_prefs = AnswerPreferences(**dict((prefill or {}).get("answer_preferences") or {}))
+    answer_prefs = AnswerPreferences(**dict(base_source.get("answer_preferences") or {}))
     ask_answer_settings(answer_prefs, {})
 
     # ── Assemble the profile dict (prefill preserved verbatim where present) ──
     if prefill is not None:
         profile: dict[str, Any] = copy.deepcopy(prefill)
     else:
-        profile = {
-            "personal_info": {},
-            "links": {},
-            "education": [],
-            "work_experience": [],
-            "references": [],
-            "legal_info": {},
-            "search_preferences": {},
-            "application_preferences": {},
-            "app_config": {},
-            "politeness_settings": {},
-            "custom_answer_templates": [],
-        }
+        profile = apply_recommended_defaults_to_profile_dict(
+            {
+                "personal_info": {},
+                "links": {},
+                "education": [],
+                "work_experience": [],
+                "references": [],
+                "legal_info": {},
+                "search_preferences": {},
+                "application_preferences": {},
+                "app_config": {},
+                "politeness_settings": {},
+                "custom_answer_templates": [],
+            },
+            recommended_policy,
+        )
 
     profile["profile_name"] = (
         (prefill or {}).get("profile_name") or f"{first_name} {last_name}"

@@ -317,24 +317,26 @@ def test_export_goes_to_a_confirmed_dir_and_verifies_before_removal(
 
 
 def test_import_with_AA_NO_CREATE_DIRS_creates_nothing(tmp_path: Path) -> None:
-    """TEETH: the import-time-mkdir defeat, pinned at the subprocess
-    boundary. RED before this change: importing config.py created nine
-    directories, so --uninstall recreated the home it was deleting."""
+    """TEETH: importing auto_apply.domain.config never creates directories on
+    disk unconditionally; only explicit ensure_data_dirs() creates the data
+    hierarchy."""
     target = tmp_path / "no-such-data-home"
     env_vars = dict(os.environ)
     env_vars["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
     env_vars["AA_DATA_DIR"] = str(target)
-    env_vars["AA_NO_CREATE_DIRS"] = "1"
+    env_vars.pop("AA_NO_CREATE_DIRS", None)
     subprocess.run(
         [sys.executable, "-c", "import auto_apply.domain.config"],
         env=env_vars, check=True, capture_output=True,
     )
     assert not target.exists()
-    # Control leg: without the suppression the same import DOES create it —
-    # the guard is the mechanism, not a broken mkdir.
-    del env_vars["AA_NO_CREATE_DIRS"]
+    # Control leg: calling ensure_data_dirs() explicitly DOES create the root.
     subprocess.run(
-        [sys.executable, "-c", "import auto_apply.domain.config"],
+        [
+            sys.executable,
+            "-c",
+            "import auto_apply.domain.config as cfg; cfg.ensure_data_dirs()",
+        ],
         env=env_vars, check=True, capture_output=True,
     )
     assert target.exists()

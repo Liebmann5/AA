@@ -30,10 +30,12 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from typing import Any
+
+import auto_apply.domain.config as _domain_config
 from auto_apply.adapters.secondary.discovery.strategies.selector_loader import (
     SelectorLoader,
 )
-from auto_apply.domain.config import USER_DATA_DIR
 from auto_apply.domain.models.search_surface import SearchSurfaceSpec
 
 logger = logging.getLogger(__name__)
@@ -49,7 +51,18 @@ _BUNDLED_DIR: Path = (
     / "search_surfaces"
 )
 
-_USER_OVERRIDE_DIR: Path = USER_DATA_DIR / "search_surfaces"
+
+def _user_override_dir() -> Path:
+    override = globals().get("_USER_OVERRIDE_DIR")
+    if isinstance(override, Path):
+        return override
+    return _domain_config.USER_DATA_DIR / "search_surfaces"
+
+
+def __getattr__(name: str) -> Any:
+    if name == "_USER_OVERRIDE_DIR":
+        return _user_override_dir()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class SearchSurfaceError(RuntimeError):
@@ -57,17 +70,21 @@ class SearchSurfaceError(RuntimeError):
 
 
 _default_loader: SelectorLoader | None = None
+_default_loader_dir: Path | None = None
 _spec_cache: dict[str, SearchSurfaceSpec] = {}
 _bundled_cache: dict[str, SearchSurfaceSpec] = {}
 
 
 def _loader() -> SelectorLoader:
-    global _default_loader
-    if _default_loader is None:
+    global _default_loader, _default_loader_dir
+    target_dir = _user_override_dir()
+    if _default_loader is None or _default_loader_dir != target_dir:
         _default_loader = SelectorLoader(
             bundled_dir=_BUNDLED_DIR,
-            user_override_dir=_USER_OVERRIDE_DIR,
+            user_override_dir=target_dir,
         )
+        _default_loader_dir = target_dir
+        _spec_cache.clear()
     return _default_loader
 
 

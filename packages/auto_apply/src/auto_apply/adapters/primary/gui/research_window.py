@@ -35,12 +35,29 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 from enum import Enum, auto
+from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+import auto_apply.domain.config as _domain_config
 from auto_apply.adapters.primary.gui.scrolling import ScrolledText
-from auto_apply.domain.config import RESEARCH_DB_PATH
 from auto_apply.domain.ports.app_services_port import ResearchServicesPort
+
+if TYPE_CHECKING:
+    from auto_apply.domain.config import RESEARCH_DB_PATH
+
+
+def _current_research_db_path() -> Path:
+    override = globals().get("RESEARCH_DB_PATH")
+    if isinstance(override, Path):
+        return override
+    return _domain_config.RESEARCH_DB_PATH
+
+
+def __getattr__(name: str) -> Any:
+    if name == "RESEARCH_DB_PATH":
+        return _current_research_db_path()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 from auto_apply.domain.ports.research_consent_port import (
     PageCopiesDialog,
     PageCopiesState,
@@ -365,12 +382,12 @@ class ResearchWindow(tk.Toplevel):
             return
         delete = messagebox.askyesno(
             "Delete collected data?",
-            "Also delete ALL research data collected so far? (recommended)",
+            "Also delete ALL research data collected so far? (default)",
             parent=self,
             default=messagebox.YES,
         )
         if delete:
-            if RESEARCH_DB_PATH.exists() and messagebox.askyesno(
+            if _current_research_db_path().exists() and messagebox.askyesno(
                 "Export first?",
                 "Export a copy of your research data first?",
                 parent=self,
@@ -448,7 +465,7 @@ class ResearchWindow(tk.Toplevel):
     # ── export ───────────────────────────────────────────────────────────────
 
     def _export_flow(self) -> None:
-        if not RESEARCH_DB_PATH.exists():
+        if not _current_research_db_path().exists():
             messagebox.showinfo(
                 "No research data",
                 "No research data on this device yet — there is nothing to export.",

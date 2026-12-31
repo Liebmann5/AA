@@ -58,9 +58,10 @@ app, or `--research` on the command line. You can disable
 it at any time, and existing data is not deleted unless you explicitly
 request deletion.
 
-An administrator may also disable research collection via
-`aa_policy.json` (`disable_research_collection: true`). In that case, the
-opt‑in toggle in the user interface is locked and the user cannot enable it.
+An administrator may also disable research collection via an OS-managed
+mandatory policy store (or an administrator-protected `aa_policy.json`) setting
+`disable_research_collection: true`. In that case, the opt-in toggle in the user
+interface is locked and the user cannot enable it.
 
 ### 2. Zero Personal Data
 
@@ -269,7 +270,8 @@ Full schema details are in [Data Format](data_format.md).
 === "Admin Policy"
 
     An administrator can permanently disable research collection for all
-    users on a device by adding to `aa_policy.json`:
+    users on a device through the OS mandatory policy store (or an
+    administrator-protected `aa_policy.json`):
     ```json
     {
         "disable_research_collection": true

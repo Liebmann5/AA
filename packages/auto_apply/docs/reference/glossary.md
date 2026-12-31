@@ -25,10 +25,13 @@ commands.  Adapters live in `adapters/` and are wired to ports in the
 **Composition Root**.
 
 ### Admin Policy
-A JSON file (`aa_policy.json`) that locks down AA’s behaviour on shared
-or institutional machines.  It can restrict allowed browsers, enforce
-headless mode, set minimum delays, and disable research collection.  The
-policy is read at startup and enforced automatically.
+Mandatory or recommended device configuration loaded at startup (`AdminPolicy`).
+Mandatory locks come from OS-protected policy stores (`HKLM\SOFTWARE\Policies\AutoApply`,
+`/Library/Managed Preferences/org.autoapply.AutoApply.plist`,
+`/Library/Application Support/AutoApply/policies/policies.json`,
+`/etc/auto_apply/policies/policies.json`, or an administrator-only modifiable
+`<APP_ROOT>/aa_policy.json`). User-writable `aa_policy.json` files are loaded in
+the `recommended` tier as editable defaults rather than locks.
 
 ### AgentState
 A 14‑state enum (`IDLE`, `RUNNING`, `DISCOVERING`, `APPLYING`, `PAUSED`,
@@ -74,7 +77,7 @@ judge the label) but is never planned by automated site-restricted search.
 The fallback system (`BrowserCascade`) that tries multiple browser
 automation tools in priority order until one succeeds.  The cascade
 attempts Playwright’s bundled browsers first, then Selenium with OS
-browsers, and finally falls back to static HTML if nothing works.
+browsers, respecting `framework_order` and `preferred_browser_order`.
 
 ### BrowserInterface
 The core **Port** that abstracts a web browser.  Every browser automation

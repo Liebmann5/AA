@@ -11,7 +11,6 @@ application-layer module imports zero platform-locking or registry modules.
 from __future__ import annotations
 
 import errno
-import json
 import logging
 import os
 import sys
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from auto_apply.domain.ports.file_lock_port import FileLockPort
+from auto_apply.domain.services.sync_roots import ONEDRIVE_ENV_VARS, find_sync_root
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ __all__ = [
 
 ALLOW_SYNCED_ENV_VAR = "AA_ALLOW_SYNCED_PROFILE"
 
-_ONEDRIVE_VARS = ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
+_ONEDRIVE_VARS = ONEDRIVE_ENV_VARS
 
 HELD = "held"
 UNSUPPORTED = "unsupported"
@@ -172,57 +172,11 @@ def synced_override(storage_cfg: Any, *, allow_env_overrides: bool = True) -> bo
     return False
 
 
-def _dropbox_roots(env: dict[str, str], home: Path) -> list[Path]:
-    candidates: list[Path] = []
-    for var in ("APPDATA", "LOCALAPPDATA"):
-        base = env.get(var)
-        if base:
-            candidates.append(Path(base) / "Dropbox" / "info.json")
-    candidates.append(home / ".dropbox" / "info.json")
-    roots: list[Path] = []
-    for info in candidates:
-        try:
-            data = json.loads(info.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(data, dict):
-            continue
-        for account in data.values():
-            if isinstance(account, dict) and isinstance(account.get("path"), str):
-                roots.append(Path(account["path"]))
-    return roots
-
-
 def _onedrive_registry_roots() -> list[Path]:
     """Each OneDrive account's `UserFolder` as OneDrive records it on Windows."""
     if sys.platform != "win32" or _default_registry_roots_reader is None:
         return []
     return list(_default_registry_roots_reader())
-
-
-def _google_drive_roots(home: Path) -> list[Path]:
-    roots = [home / "My Drive"]
-    if sys.platform == "win32":
-        roots.append(Path("G:\\My Drive"))
-    return [r for r in roots if _exists(r)]
-
-
-def _exists(path: Path) -> bool:
-    try:
-        return path.exists()
-    except OSError:
-        return False
-
-
-def _within(path: Path, root: Path) -> bool:
-    try:
-        p = os.path.normcase(os.path.abspath(str(path)))
-        r = os.path.normcase(os.path.abspath(str(root)))
-    except (OSError, ValueError):
-        return False
-    if not r:
-        return False
-    return p == r or p.startswith(r.rstrip("\\/") + os.sep)
 
 
 def detect_sync_root(
@@ -234,26 +188,15 @@ def detect_sync_root(
 ) -> str | None:
     """The documented sync root `path` lies in, as `"<vendor>: <root>"`,
     or `None` when none was detected (which never means "not synced")."""
-    env = dict(os.environ) if env is None else env
-    try:
-        home = Path.home() if home is None else home
-    except (OSError, RuntimeError):
-        home = Path(".")
-    found: list[tuple[str, Path]] = []
-    upper = {k.upper(): v for k, v in env.items()}
-    for var in _ONEDRIVE_VARS:
-        val = upper.get(var.upper())
-        if val:
-            found.append(("OneDrive", Path(val)))
+    resolved_env = dict(os.environ) if env is None else env
     reg_roots = (
         list(registry_roots_reader())
         if registry_roots_reader is not None
         else _onedrive_registry_roots()
     )
-    found.extend(("OneDrive", r) for r in reg_roots)
-    found.extend(("Dropbox", r) for r in _dropbox_roots(env, home))
-    found.extend(("Google Drive", r) for r in _google_drive_roots(home))
-    for vendor, root in found:
-        if _within(path, root):
-            return f"{vendor}: {root}"
-    return None
+    return find_sync_root(
+        path,
+        env=resolved_env,
+        home=home,
+        registry_roots=reg_roots,
+    )

@@ -43,7 +43,8 @@ def plan_updates_for_request(
     if request.providers:
         updates["active_providers"] = request.providers
     if request.platforms is not None:
-        locked = getattr(admin_policy, "search_platforms", None)
+        is_mand = getattr(admin_policy, "is_mandatory", True) is not False
+        locked = getattr(admin_policy, "search_platforms", None) if is_mand else None
         if isinstance(locked, (list, tuple)):
             updates["ats_platforms"] = tuple(locked)
             updates["use_ats_site_search"] = bool(locked)
@@ -93,7 +94,8 @@ def preview_search_plan(
 
     engines = tuple(effective.active_providers)
     budget = int(effective.max_queries_per_session)
-    locked = getattr(admin_policy, "search_platforms", None)
+    is_mand = getattr(admin_policy, "is_mandatory", True) is not False
+    locked = getattr(admin_policy, "search_platforms", None) if is_mand else None
     locked_platforms = tuple(locked) if isinstance(locked, (list, tuple)) else ()
 
     site_engaged = bool(effective.use_ats_site_search and effective.ats_platforms)

@@ -92,10 +92,11 @@ from auto_apply.adapters.primary.gui.research_window import ResearchWindow
 from auto_apply.adapters.primary.gui.scrolling import ScrollableFrame, ScrolledText
 from auto_apply.adapters.primary.gui.search_window import SearchBuilderWindow
 from auto_apply.adapters.primary.gui.settings_editor import SettingsEditor
+import auto_apply.domain.config as _domain_config
 from auto_apply.adapters.primary.gui.strings import get_strings, locale_text
 from auto_apply.adapters.primary.gui.wizard import SessionConfigWizard as GUIWizard
-from auto_apply.domain.config import USER_DATA_DIR
 from auto_apply.domain.constants import TEMPLATE_PROFILE_NAME
+from auto_apply.domain.models.policy import AdminPolicy
 from auto_apply.domain.models.profile import UserProfile, make_portable_path
 from auto_apply.domain.models.ui_contract import (
     SessionHistoryEntry,
@@ -112,6 +113,9 @@ from auto_apply.domain.presentation.answer_settings import (
     trust_choices,
 )
 from auto_apply.domain.presentation.ui_schema import UIField, build_ui_schema
+from auto_apply.domain.services.profile_seeding import (
+    apply_recommended_defaults_to_profile_dict,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -143,8 +147,10 @@ def _onboarding_schema_fields() -> list[UIField]:
 def _build_profile_from_onboarding(
     values: dict[str, str],
     legal_answers: dict[str, bool],
+    *,
+    recommended_policy: AdminPolicy | None = None,
 ) -> UserProfile:
-    """Build a UserProfile entirely from wizard input.
+    """Build a UserProfile entirely from wizard input (plus recommended defaults).
 
     Args:
         values: Map of schema field key -> user-entered text. Required keys
@@ -154,6 +160,8 @@ def _build_profile_from_onboarding(
             questions, keyed "has_work_authorization" and
             "requires_sponsorship". Both must be present — the wizard blocks
             submission until each question is answered Yes or No.
+        recommended_policy: Optional recommended-tier policy defaults applied
+            to non-identity operational settings on the newly created profile.
 
     Returns:
         A validated UserProfile containing ONLY what the user declared.
@@ -195,7 +203,8 @@ def _build_profile_from_onboarding(
             ),
         },
     }
-    return UserProfile(**data)
+    seeded = apply_recommended_defaults_to_profile_dict(data, recommended_policy)
+    return UserProfile(**seeded)
 
 
 def _confirm_onboarding_resume(
@@ -611,19 +620,28 @@ class AutoApplyApp(tk.Tk):
         # ── Answers (docs/adr/026): which answers AA may send without
         # showing you, and when it shows them. The same choices and words as
         # Settings → Answers and the CLI (application/services/answer_settings).
+        active_rec_policy = self._services.get_recommended_policy()
+        seeded_ans_defaults = apply_recommended_defaults_to_profile_dict(
+            {},
+            active_rec_policy,
+        ).get("answer_preferences", {})
+        init_trust = str(seeded_ans_defaults.get("trust") or "never")
+        init_timing = str(seeded_ans_defaults.get("review_timing") or "end")
+        init_drafts = bool(seeded_ans_defaults.get("drafts_enabled") or False)
+
         row += 1
         answers_frame = ttk.LabelFrame(
             grid, text=locale_text("settings.answers_heading"), padding=10)
         answers_frame.grid(row=row, column=0, columnspan=4, sticky=tk.W, pady=(10, 6))
         ttk.Label(answers_frame, text=locale_text("settings.answer_trust") + ":").grid(
             row=0, column=0, sticky=tk.W, padx=(0, 8), pady=2)
-        trust_box = ChoiceBox(answers_frame, trust_choices(), "never", width=58).grid(
+        trust_box = ChoiceBox(answers_frame, trust_choices(), init_trust, width=58).grid(
             row=0, column=1, sticky=tk.W, pady=2)
         ttk.Label(answers_frame, text=locale_text("settings.review_timing") + ":").grid(
             row=1, column=0, sticky=tk.W, padx=(0, 8), pady=2)
-        timing_box = ChoiceBox(answers_frame, timing_choices(), "end", width=58).grid(
+        timing_box = ChoiceBox(answers_frame, timing_choices(), init_timing, width=58).grid(
             row=1, column=1, sticky=tk.W, pady=2)
-        drafts_var = tk.BooleanVar(value=False)
+        drafts_var = tk.BooleanVar(value=init_drafts)
         ttk.Checkbutton(answers_frame, text=locale_text("settings.drafts_enabled"),
                         variable=drafts_var).grid(row=2, column=0, columnspan=2,
                                                    sticky=tk.W, pady=(4, 0))
@@ -675,7 +693,11 @@ class AutoApplyApp(tk.Tk):
             }
 
             try:
-                profile = _build_profile_from_onboarding(values, legal_answers)
+                profile = _build_profile_from_onboarding(
+                    values,
+                    legal_answers,
+                    recommended_policy=active_rec_policy,
+                )
                 save_answer_settings(
                     profile.answer_preferences, {},
                     trust=str(trust_box.get()), review_timing=str(timing_box.get()),
@@ -844,8 +866,6 @@ class AutoApplyApp(tk.Tk):
         managed install using THIS checkout as the source (recorded
         pre-existing — never deleted by uninstall). Frozen: nothing to do.
         """
-        import os  # noqa: PLC0415
-
         from auto_apply.adapters.primary.gui.lifecycle_window import (  # noqa: PLC0415
             LifecycleMode,
             LifecycleWindow,
@@ -854,6 +874,7 @@ class AutoApplyApp(tk.Tk):
             IS_FROZEN,
             get_install_root,
             get_run_mode,
+            get_runtime_paths,
         )
 
         if IS_FROZEN:
@@ -863,9 +884,9 @@ class AutoApplyApp(tk.Tk):
                 parent=self,
             )
             return
-        managed_root = os.environ.get("AA_MANAGED_ROOT")
+        managed_root = get_runtime_paths().managed_root
         try:
-            if managed_root:
+            if managed_root is not None:
                 engine = self._services.build_install_engine(root=Path(managed_root))
             elif get_run_mode() == "development":
                 engine = self._services.build_install_engine(
@@ -930,7 +951,13 @@ class AutoApplyApp(tk.Tk):
             logger.warning("Profile export blocked by policy: %s", exc)
             messagebox.showerror("Export blocked by policy", str(exc))
             return
-        default_export_dir = USER_DATA_DIR / "exports"
+        user_data_override = globals().get("USER_DATA_DIR")
+        active_data_dir = (
+            user_data_override
+            if isinstance(user_data_override, Path)
+            else _domain_config.USER_DATA_DIR
+        )
+        default_export_dir = active_data_dir / "exports"
         try:
             default_export_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -1272,3 +1299,12 @@ class AutoApplyApp(tk.Tk):
             text="Close",
             command=_close_and_quit,
         ).pack(side=tk.RIGHT)
+
+
+def __getattr__(name: str) -> Any:
+    if name == "USER_DATA_DIR":
+        override = globals().get("USER_DATA_DIR")
+        if isinstance(override, Path):
+            return override
+        return _domain_config.USER_DATA_DIR
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

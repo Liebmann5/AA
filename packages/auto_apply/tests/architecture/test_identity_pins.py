@@ -557,6 +557,9 @@ EXPECTED_DIGEST_MODULES: dict[str, list[str]] = {
     "adapters/secondary/research/warc_replay_corpus.py": ["hashlib.sha256"],
     "adapters/secondary/research/signal_aggregator.py": ["hashlib.sha256", "hmac.new"],
     "adapters/secondary/security/data_protection.py": ["hashlib.sha256"],
+    # Mandatory OS policy snapshot SHA-256 integrity checksum for provenance and
+    # --check-policy display; mints no research, company, or posting identity.
+    "adapters/secondary/security/os_policy_sources.py": ["hashlib.sha256"],
     "application/services/data_processing/deduplication_manager.py": ["hashlib.md5"],
     # Submission journal (Phase 0, P0-3): the per-frame SHA-256 checksum that
     # tells a torn or corrupt record from a whole one. An integrity digest of

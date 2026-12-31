@@ -178,3 +178,89 @@ def test_every_gate_step_runs_from_the_package_directory() -> None:
         f"gate steps must run from {_PACKAGE_DIR} (the canonical local command "
         f"runs there); offenders: {wrong}"
     )
+
+
+def test_windows_os_policy_ci_step_exits_zero_under_github_actions_pwsh_wrapper_only_when_checks_pass(
+    tmp_path: pathlib.Path,
+) -> None:
+    """TEETH: GitHub Actions wraps every pwsh step with
+    ``if ((Test-Path -LiteralPath variable:\\LASTEXITCODE)) { exit $LASTEXITCODE }``.
+    A Windows pwsh step whose final external program is expected to exit 78 must
+    reset ``$LASTEXITCODE`` / exit 0 after asserting ``$LASTEXITCODE -eq 78`` so
+    the step succeeds when AutoApply exits 78 as expected and fails otherwise.
+    """
+    import os
+    import shutil
+    import subprocess
+    import sys
+
+    data = _load_workflow()
+    os_policy_job = (data.get("jobs") or {}).get("os-policy")
+    assert isinstance(os_policy_job, dict), "os-policy job missing from ci.yml"
+    win_steps = [
+        s
+        for s in _run_steps(os_policy_job)
+        if s.get("name") == "Exercise real HKLM mandatory policy store (Windows)"
+    ]
+    assert len(win_steps) == 1
+    script = win_steps[0]["run"]
+
+    ps_exe = shutil.which("powershell") or shutil.which("pwsh")
+    if sys.platform == "win32" and ps_exe is not None:
+        def _build_wrapped_ps(final_exit_code: int) -> str:
+            return (
+                "$ErrorActionPreference = 'stop'\n"
+                "function New-Item { param([Parameter(ValueFromRemainingArguments=$true)]$Rest) return $null }\n"
+                "function New-ItemProperty { param([Parameter(ValueFromRemainingArguments=$true)]$Rest) return $null }\n"
+                "$script:uvCall = 0\n"
+                "function uv {\n"
+                "  $script:uvCall++\n"
+                "  if ($script:uvCall -eq 1) {\n"
+                "    $global:LASTEXITCODE = 0\n"
+                "    Write-Output 'Mandatory OS Policy: active'\n"
+                "    Write-Output 'Mandatory Policy Store: Windows Group Policy Registry (windows_hklm_registry)'\n"
+                "    return\n"
+                "  }\n"
+                "  if ($script:uvCall -eq 2) {\n"
+                "    $global:LASTEXITCODE = 78\n"
+                "    return\n"
+                "  }\n"
+                f"  $global:LASTEXITCODE = {final_exit_code}\n"
+                "  Write-Output 'Unknown policy key unknown_ci_key'\n"
+                "}\n"
+                f"{script}\n"
+                "if ((Test-Path -LiteralPath variable:\\LASTEXITCODE)) { exit $LASTEXITCODE }\n"
+            )
+
+        ps_pass_file = tmp_path / "ci_win_step_pass.ps1"
+        ps_pass_file.write_text(_build_wrapped_ps(78), encoding="utf-8")
+        proc_ok = subprocess.run(
+            [ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_pass_file)],
+            capture_output=True,
+            text=True,
+        )
+        assert proc_ok.returncode == 0, (
+            f"Wrapped Windows CI step exited {proc_ok.returncode} instead of 0!\n"
+            f"stdout={proc_ok.stdout}\nstderr={proc_ok.stderr}"
+        )
+
+        ps_fail_file = tmp_path / "ci_win_step_fail.ps1"
+        ps_fail_file.write_text(_build_wrapped_ps(0), encoding="utf-8")
+        proc_bad = subprocess.run(
+            [ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_fail_file)],
+            capture_output=True,
+            text=True,
+        )
+        assert proc_bad.returncode != 0, "Step passed even when unknown_ci_key exited 0 instead of 78!"
+
+    non_empty_lines = [
+        ln.strip()
+        for ln in script.splitlines()
+        if ln.strip() and not ln.strip().startswith("#")
+    ]
+    assert any("LASTEXITCODE" in ln for ln in non_empty_lines[-3:]) or non_empty_lines[-1] == "exit 0", (
+        "Windows pwsh step ends after a command exiting 78 without resetting "
+        "$LASTEXITCODE or calling 'exit 0'; GitHub Actions' pwsh wrapper will "
+        "exit 78 and fail the job."
+    )
+

@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PayloadContent</key>
+	<array>
+		<dict>
+			<key>PayloadContent</key>
+			<dict>
+				<key>org.autoapply.AutoApply</key>
+				<dict>
+					<key>Forced</key>
+					<array>
+						<dict>
+							<key>mcx_preference_settings</key>
+							<dict>
+								<key>allow_audit_discovery</key>
+								<false/>
+								<key>allow_custom_browser_binaries</key>
+								<false/>
+								<key>allow_debug_unredacted_console</key>
+								<false/>
+								<key>allow_environment_overrides</key>
+								<false/>
+								<key>allow_plaintext_export</key>
+								<false/>
+								<key>allowed_browsers</key>
+								<array>
+									<string>chrome</string>
+									<string>firefox</string>
+									<string>edge</string>
+								</array>
+								<key>allowed_domains</key>
+								<array/>
+								<key>blocked_domains</key>
+								<array/>
+								<key>blocked_tools</key>
+								<array/>
+								<key>daily_application_limit</key>
+								<integer>50</integer>
+								<key>disable_research_collection</key>
+								<true/>
+								<key>force_headless</key>
+								<false/>
+								<key>force_humanization</key>
+								<true/>
+								<key>max_applications_per_session</key>
+								<integer>25</integer>
+								<key>min_action_delay_seconds</key>
+								<real>0.5</real>
+								<key>motion_profile</key>
+								<string>human</string>
+								<key>search_platforms</key>
+								<array/>
+							</dict>
+						</dict>
+					</array>
+				</dict>
+			</dict>
+			<key>PayloadDescription</key>
+			<string>Enforces active AutoApply workstation policies.</string>
+			<key>PayloadDisplayName</key>
+			<string>AutoApply Managed Preferences</string>
+			<key>PayloadEnabled</key>
+			<true/>
+			<key>PayloadIdentifier</key>
+			<string>org.autoapply.AutoApply.mcx</string>
+			<key>PayloadType</key>
+			<string>com.apple.ManagedClient.preferences</string>
+			<key>PayloadUUID</key>
+			<string>DC086B3B-3FFF-561B-9C35-7857D89D0D56</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+		</dict>
+	</array>
+	<key>PayloadDescription</key>
+	<string>Baseline AutoApply device configuration profile generated from OPTION_CATALOG (edit mcx_preference_settings before deploying via MDM).</string>
+	<key>PayloadDisplayName</key>
+	<string>AutoApply Workstation Policy</string>
+	<key>PayloadIdentifier</key>
+	<string>org.autoapply.AutoApply.policy</string>
+	<key>PayloadOrganization</key>
+	<string>AutoApply</string>
+	<key>PayloadRemovalDisallowed</key>
+	<true/>
+	<key>PayloadScope</key>
+	<string>System</string>
+	<key>PayloadType</key>
+	<string>Configuration</string>
+	<key>PayloadUUID</key>
+	<string>1F98F16C-E267-59BC-933D-72E929D21C19</string>
+	<key>PayloadVersion</key>
+	<integer>1</integer>
+</dict>
+</plist>
